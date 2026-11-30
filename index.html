@@ -28,6 +28,13 @@ body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"
 #app{max-width:620px;margin:0 auto;padding:8px 16px;transform-origin:top center}
 #banner{flex:none;min-height:calc(56px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);display:grid;place-items:center;background:var(--card);border-top:1px solid var(--line)}
 #banner:empty{display:none}
+#actions{flex:none;padding:8px 16px 10px;background:var(--bg)}
+#actions:empty{display:none}
+#actions .controls{max-width:588px;margin:0 auto;display:flex;gap:10px;flex-wrap:nowrap}
+#actions .btn{flex:1;padding:12px 6px;font-size:16px;white-space:nowrap}
+#actions .btn.undo{background:var(--line);border-color:var(--line)}
+#actions .btn.hint{background:var(--card);border:1.5px solid var(--ink)}
+#actions .btn:disabled{opacity:.45}
 button{font:inherit;color:inherit;cursor:pointer}
 h1,h2,p{margin:0}
 
@@ -166,6 +173,9 @@ h1,h2,p{margin:0}
 .adfull .adlabel{position:absolute;top:14px;left:14px}
 .adfull .big{font-size:72px}
 .adfull .btn{background:#fff;color:#222;border:0}
+.offline{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}
+.offline img{border-radius:16px}
+.offline p{color:var(--muted);max-width:300px}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:600;z-index:60;font-size:14px}
 /* multiplayer */
 .vs{width:min(94vw,520px);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;display:flex;flex-direction:column;gap:6px;margin:0 auto 10px}
@@ -188,7 +198,7 @@ h1,h2,p{margin:0}
 </style>
 </head>
 <body>
-<div id="shell"><main id="stage"><div id="app"></div></main><div id="banner"></div></div>
+<div id="shell"><main id="stage"><div id="app"></div></main><div id="actions"></div><div id="banner"></div></div>
 <script>
 "use strict";
 /* ---------- helpers ---------- */
@@ -211,6 +221,7 @@ let rng = Math.random;
 const rand = n => Math.floor(rng() * n);
 const LEVEL_COUNT = 1000;
 const DIFFS = ["Easy", "Medium", "Hard", "Super Hard"];
+const EASY_START = 10;          // the first 10 levels of every game are only Easy or Medium
 const hashStr = str => { let x = 2166136261; for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
 function seeded(seed) {
   let a = seed >>> 0;
@@ -237,6 +248,7 @@ const ADS = {
   provider: "test",
   adsense: { client: "ca-pub-XXXXXXXXXXXXXXXX", bannerSlot: "XXXXXXXXXX", nativeSlot: "XXXXXXXXXX", nativeLayoutKey: "XXXX" },
   gpt: { rewardedPath: "/XXXXXXXX/rewarded", interstitialPath: "/XXXXXXXX/interstitial" },
+  appOpen: true,               // full-screen ad once per session at launch
   interstitialEvery: 3,        // show an interstitial before every Nth game start
   interstitialMinGapMs: 90000, // and never more often than this
   rewardHints: 3, rewardAdds: 2
@@ -262,9 +274,10 @@ const Ads = (() => {
   // Full-screen test ad (stand-in for interstitial / rewarded video)
   const testFull = kind => new Promise(res => {
     let left = kind === "rewarded" ? 5 : 3, earned = false;
+    const title = { rewarded: "Rewarded video (test)", interstitial: "Interstitial (test)", appopen: "App-open ad (test)" }[kind];
     const note = h("p", {}, ""), close = h("button", { class: "btn" }, "");
     const o = h("div", { class: "adfull" }, h("span", { class: "adlabel" }, "TEST AD"), h("div", { class: "big" }, kind === "rewarded" ? "🎁" : "📺"),
-      h("b", {}, kind === "rewarded" ? "Rewarded video (test)" : "Interstitial (test)"), note, close);
+      h("b", {}, title), note, close);
     const upd = () => {
       if (left > 0) { note.textContent = (kind === "rewarded" ? "Reward in " : "You can close in ") + left + "s"; close.textContent = kind === "rewarded" ? "Skip (no reward)" : "Please wait…"; close.disabled = kind !== "rewarded"; }
       else { earned = kind === "rewarded"; note.textContent = earned ? "Reward earned!" : "Ad finished"; close.textContent = earned ? "Claim reward ✓" : "Close ✕"; close.disabled = false; }
@@ -312,6 +325,12 @@ const Ads = (() => {
       if (real(ADS.gpt.rewardedPath)) { const r = await gpt("REWARDED", ADS.gpt.rewardedPath); if (r.ok && r.granted) onGrant(); else toast(r.ok ? "Reward skipped" : "No ad available right now — try again later"); return; }
       if (await testFull("rewarded")) onGrant();
     },
+    async appOpen() {           // once per session, right after launch
+      if (adsOff || !ADS.appOpen) return;
+      try { if (sessionStorage.getItem("bq_appopen")) return; sessionStorage.setItem("bq_appopen", "1"); } catch {}
+      lastInter = Date.now();
+      if (real(ADS.gpt.interstitialPath)) await gpt("INTERSTITIAL", ADS.gpt.interstitialPath); else await testFull("appopen");
+    },
     async maybeInterstitial(next) {
       starts++;
       if (adsOff || starts % ADS.interstitialEvery !== 0 || Date.now() - lastInter < ADS.interstitialMinGapMs) return next();
@@ -320,6 +339,31 @@ const Ads = (() => {
       next();
     }
   };
+})();
+
+/* ---------- internet is required ----------
+   Checks real connectivity (not just navigator.onLine) at launch, whenever the device reports a
+   change, and every 30 s. While offline a full-screen block covers the app and retries every 5 s. */
+const Online = (() => {
+  let gate = null, timer = null;
+  const probe = () => fetch("https://www.gstatic.com/generate_204?t=" + Date.now(), { mode: "no-cors", cache: "no-store" }).then(() => true, () => false);
+  const schedule = ms => { clearInterval(timer); timer = setInterval(check, ms); };
+  function show() {
+    if (!gate) {
+      gate = h("div", { class: "offline", role: "alertdialog", "aria-label": "No internet connection" },
+        h("img", { src: "logo.svg", alt: "", width: "72", height: "72" }),
+        h("h2", {}, "No internet connection"),
+        h("p", {}, APP.name + " needs the internet to run. Turn on Wi-Fi or mobile data and we'll reconnect automatically."),
+        btn("Try again", () => check(), "primary"));
+      document.body.append(gate);
+    }
+    schedule(5000);
+  }
+  function hide() { if (gate) { gate.remove(); gate = null; } schedule(30000); }
+  async function check() { const ok = navigator.onLine && await probe(); ok ? hide() : show(); return ok; }
+  addEventListener("offline", show);
+  addEventListener("online", check);
+  return { check, get blocked() { return !!gate; } };
 })();
 
 /* ---------- fit-to-screen: nothing ever scrolls ---------- */
@@ -339,6 +383,7 @@ const lobbyCfg = { game: "slide", mode: store.get("mode", "numbers") };
 function stopCurrent() {
   if (current) current.stop();
   current = null;
+  $("#actions").replaceChildren();
 }
 
 function showMenu() {
@@ -357,7 +402,7 @@ function showMenu() {
       return h("button", { class: "gcard", title: g.desc, onclick: () => openGame(key) },
         h("div", { class: "ic" }, g.icon), h("b", {}, g.title),
         h("i", {}, tag + (g.uses === "mode" ? " · switchable" : "")),
-        h("span", {}, "Level " + cur + " · " + (unl - 1) + " solved"));
+        h("span", {}, "Level " + cur));
     }), ...(nativeAd ? [nativeAd] : []));
   };
   drawSeg(); drawCards();
@@ -480,7 +525,10 @@ function startGame(key, mp = null) {
   // ----- levels: 1000 per game, each with a fixed seed and a randomly assigned difficulty
   const unlockKey = "unlock_" + key, curKey = "cur_" + key;
   let levelN = mp ? mp.cfg.levelN : Math.min(store.get(curKey, 1), store.get(unlockKey, 1)), loader = null;
-  const levelInfo = n => ({ n, diff: DIFFS[Math.floor(seeded(hashStr(key + ":" + n + ":d"))() * DIFFS.length)] });
+  const levelInfo = n => {               // levels 1-10: Easy or Medium only; from 11 on: any of the four, shuffled
+    const r = seeded(hashStr(key + ":" + n + ":d"))();
+    return { n, diff: DIFFS[Math.floor(r * (n <= EASY_START ? 2 : DIFFS.length))] };
+  };
   const lvlTitle = h("b", {}), diffChip = h("span", { class: "diff" });
   const prevB = h("button", { class: "icon sm", "aria-label": "Previous level", onclick: () => goLevel(levelN - 1) }, "◀");
   const nextB = h("button", { class: "icon sm", "aria-label": "Next level", onclick: () => goLevel(levelN + 1) }, "▶");
@@ -509,7 +557,9 @@ function startGame(key, mp = null) {
   }
   app.replaceChildren(
     h("header", { class: "bar" }, h("button", { class: "icon", "aria-label": "Back", onclick: mp ? showLobby : showMenu }, "←"), h("h1", {}, g.title), timerEl),
-    ...(vs ? [vs] : []), lvlbar, stats, body, controls);
+    ...(vs ? [vs] : []), lvlbar, stats, body);
+  $("#actions").replaceChildren(controls);      // Undo / Hint always pinned at the bottom
+  const undoB = btn("Undo", () => {}, "undo"), hintB = btn("Hint", () => {}, "hint");
   let secs = 0, iv = null, modal = null, ended = false, meDnf = false, oppDnf = false;
   const cleanups = [];
   const statEls = {};
@@ -522,6 +572,11 @@ function startGame(key, mp = null) {
   const ctx = {
     body, controls, mode: mp ? mp.cfg.mode : mode, cfg: mp ? mp.cfg : null, mp: !!mp, level: levelInfo(levelN),
     onLevel(fn) { loader = fn; },
+    bar({ undo = null, hint, extra = [] }) {      // standard bottom bar: Undo … extra … Hint
+      undoB.onclick = undo; undoB.disabled = !undo; hintB.onclick = hint;
+      controls.replaceChildren(undoB, ...extra, hintB);
+    },
+    canUndo(v) { undoB.disabled = !v; },
     onStop: fn => cleanups.push(fn),
     startTimer() { secs = 0; timerEl.textContent = "0:00"; clearInterval(iv); iv = setInterval(() => { secs++; timerEl.textContent = fmt(secs); }, 1000); },
     stopTimer() { clearInterval(iv); return secs; },
@@ -600,7 +655,7 @@ function slideGame(ctx) {
     board.replaceChildren(...tiles.map((v, i) => v
       ? h("button", { class: "tile" + (v === i + 1 ? " ok" : "") + (i === hintIdx ? " hint" : ""), onclick: () => tap(i) }, label(v))
       : h("div", { class: "tile blank" })));
-    ctx.stat("moves", "Moves", moves);
+    ctx.stat("moves", "Moves", moves); ctx.canUndo(hist.length > 0 && !solved);
     ctx.progress(tiles.filter((v, i) => v && v === i + 1).length / (total() - 1));
   };
   const slideTo = (arr, idx) => {
@@ -652,7 +707,7 @@ function slideGame(ctx) {
     } while (isSolved());
     draw(); ctx.startTimer();
   }
-  ctx.controls.append(btn("↶ Undo", undo), btn("💡 Hint", hint));
+  ctx.bar({ undo, hint });
   ctx.onLevel(newGame);
 }
 
@@ -664,11 +719,11 @@ function matchGame(ctx) {
   const letters = ctx.mode === "letters";
   const label = v => letters ? String.fromCharCode(64 + v) : String(v);
   const COLS = 9;
-  let cells, sel, score, plusLeft, hintsLeft, hintPair, over, totalEver;
+  let cells, sel, score, plusLeft, hintsLeft, hintPair, over, totalEver, phist = [];
   const grid = h("div", { class: "mgrid" });
   const msg = h("div", { class: "msg" });
-  const plusBtn = h("button", { class: "btn badge", onclick: () => plus() }, "＋ Add numbers", h("em", {}, ""));
-  const hintBtn = h("button", { class: "btn badge", onclick: () => hint() }, "💡 Hint", h("em", {}, ""));
+  const plusBtn = h("button", { class: "btn badge", onclick: () => plus() }, "＋ Add", h("em", {}, ""));
+  const snap = () => { phist.push({ cells: cells.map(c => ({ ...c })), score, plusLeft, totalEver }); if (phist.length > 100) phist.shift(); };
   ctx.body.append(h("p", { class: "help" }, letters
     ? "Tap two letters that are the same, or that are partners (A+I, B+H, C+G, D+F, E+E — letters count A=1 … I=9). They must see each other along a row or column with nothing left between."
     : "Tap two numbers that are equal or add up to 10. They must see each other along a row or column with nothing left between."),
@@ -697,7 +752,7 @@ function matchGame(ctx) {
     ctx.progress(score / 5 / totalEver);
     ctx.stat("left", "Left", cells.filter(c => !c.done).length);
     plusBtn.lastChild.textContent = plusLeft > 0 ? plusLeft : "📺"; plusBtn.disabled = over;
-    hintBtn.lastChild.textContent = hintsLeft > 0 ? hintsLeft : "📺"; hintBtn.disabled = over;
+    ctx.stat("hints", "Hints", hintsLeft); ctx.canUndo(phist.length > 0 && !over);
   };
   const afterMove = () => {
     // drop fully cleared rows
@@ -717,13 +772,13 @@ function matchGame(ctx) {
     if (over || cells[i].done) return;
     if (sel < 0) { sel = i; draw(); return; }
     if (sel === i) { sel = -1; draw(); return; }
-    if (ok(sel, i)) { cells[sel].done = cells[i].done = true; score += 10; afterMove(); }
+    if (ok(sel, i)) { snap(); cells[sel].done = cells[i].done = true; score += 10; afterMove(); }
     else { msg.textContent = "Not a valid pair"; msg.className = "msg bad"; setTimeout(() => { if (msg.textContent === "Not a valid pair") msg.textContent = ""; }, 900); sel = i; draw(); }
   }
   function plus() {
     if (over) return;
     if (plusLeft <= 0) return ctx.reward(`Out of extra numbers! Watch a short video for +${ADS.rewardAdds}?`, () => { plusLeft += ADS.rewardAdds; msg.textContent = ""; draw(); });
-    plusLeft--; const add = cells.filter(c => !c.done).map(c => ({ v: c.v, done: false })); totalEver += add.length; cells.push(...add);
+    snap(); plusLeft--; const add = cells.filter(c => !c.done).map(c => ({ v: c.v, done: false })); totalEver += add.length; cells.push(...add);
     hintPair = null; msg.textContent = ""; draw(); grid.scrollTop = grid.scrollHeight;
   }
   function hint() {
@@ -735,10 +790,14 @@ function matchGame(ctx) {
   function newGame() {
     const L = MATCH_LV[ctx.level.diff];
     cells = Array.from({ length: COLS * L.rows }, () => ({ v: 1 + rand(9), done: false })); totalEver = cells.length;
-    sel = -1; score = 0; plusLeft = L.plus; hintsLeft = L.hints; hintPair = null; over = false; msg.textContent = "";
+    sel = -1; score = 0; plusLeft = L.plus; hintsLeft = L.hints; hintPair = null; over = false; msg.textContent = ""; phist = [];
     draw(); ctx.startTimer();
   }
-  ctx.controls.append(plusBtn, hintBtn);
+  function undo() {
+    if (over || !phist.length) return;
+    ({ cells, score, plusLeft, totalEver } = phist.pop()); sel = -1; hintPair = null; msg.textContent = ""; msg.className = "msg"; draw();
+  }
+  ctx.bar({ undo, hint, extra: [plusBtn] });
   ctx.onLevel(newGame);
 }
 
@@ -817,7 +876,8 @@ function generateCrossword(target) {
 }
 
 function crossGame(ctx) {
-  let entries, cells, user, sel, dir, bad, hints, over, minR, minC, rows, cols;
+  let entries, cells, user, sel, dir, bad, hints, over, minR, minC, rows, cols, chist = [];
+  const snapC = () => { chist.push([new Map(user), sel, dir]); if (chist.length > 200) chist.shift(); };
   const board = h("div", { class: "cw" });
   const cluebar = h("div", { class: "cluebar" });
   const kb = h("div", { class: "kb" });
@@ -849,7 +909,7 @@ function crossGame(ctx) {
         if (i === 0) cells.get(kk).num = num;
       });
     });
-    user = new Map(); bad = new Set(); hints = 3; over = false; msg.textContent = "";
+    user = new Map(); bad = new Set(); hints = 3; over = false; msg.textContent = ""; chist = [];
     const e0 = entries[0]; sel = key(e0.r, e0.c); dir = e0.dir;
     draw(); ctx.startTimer();
   }
@@ -873,6 +933,7 @@ function crossGame(ctx) {
       h("span", { class: "ct" }, ce ? [h("small", {}, ce.num + (ce.dir === "A" ? " ACROSS" : " DOWN")), ce.clue + ` (${ce.word.length})`] : "Tap a cell"),
       h("button", { class: "nav", "aria-label": "Next clue", onclick: () => gotoClue(1) }, "▶"));
     ctx.progress([...cells.keys()].filter(k => user.get(k) === cells.get(k).ch).length / cells.size);
+    ctx.canUndo(chist.length > 0 && !over);
     ctx.stat("solved", "Words", entries.filter(entrySolved).length + "/" + entries.length);
     ctx.stat("hints", "Hints", hints);
   }
@@ -891,13 +952,13 @@ function crossGame(ctx) {
 
   function typeLetter(L) {
     if (over) return;
-    bad.clear(); user.set(sel, L);
+    snapC(); bad.clear(); user.set(sel, L);
     const nx = step(sel, 1); if (nx) sel = nx;
     draw(); checkWin();
   }
   function backspace() {
     if (over) return;
-    bad.clear();
+    snapC(); bad.clear();
     if (user.get(sel)) user.delete(sel);
     else { const pv = step(sel, -1); if (pv) { sel = pv; user.delete(pv); } }
     draw();
@@ -916,7 +977,7 @@ function crossGame(ctx) {
     if (over) return;
     if (hints <= 0) return ctx.reward(`Out of hints! Watch a short video for +${ADS.rewardHints}?`, () => { hints += ADS.rewardHints; draw(); });
     if (user.get(sel) === cells.get(sel).ch) return;
-    hints--; bad.clear(); user.set(sel, cells.get(sel).ch);
+    snapC(); hints--; bad.clear(); user.set(sel, cells.get(sel).ch);
     const nx = step(sel, 1); if (nx) sel = nx;
     draw(); checkWin();
   }
@@ -938,7 +999,8 @@ function crossGame(ctx) {
     if (i === 2) r.append(h("button", { class: "wide", "aria-label": "Delete", onclick: backspace }, "⌫"));
     kb.append(r);
   });
-  ctx.controls.append(btn("✔ Check", check), btn("💡 Hint letter", hint));
+  function undo() { if (over || !chist.length) return; [user, sel, dir] = chist.pop(); bad.clear(); msg.textContent = ""; draw(); }
+  ctx.bar({ undo, hint, extra: [btn("Check", check)] });
   ctx.onLevel(build);
 }
 
@@ -954,7 +1016,8 @@ const LEVELS = {
 };
 
 function mathGame(ctx) {
-  let cellsMap, eqs, chips, sel, locked, bad, hints, over;
+  let cellsMap, eqs, chips, sel, locked, bad, hints, over, mhist = [];
+  const snapM = () => mhist.push(chips.map(c => c.cell));
   const board = h("div", { class: "mx" });
   const tray = h("div", { class: "tray" });
   const msg = h("div", { class: "msg" });
@@ -997,7 +1060,7 @@ function mathGame(ctx) {
   function newGame() {
     const g = generate(); cellsMap = g.map; eqs = g.defs;
     chips = shuffle([...cellsMap.values()].filter(c => c.hidden).map(c => ({ v: c.ans, cell: null }))).sort((a, b) => a.v - b.v);
-    locked = new Set(); bad = new Set(); hints = 3; over = false; msg.textContent = "";
+    locked = new Set(); bad = new Set(); hints = 3; over = false; msg.textContent = ""; mhist = [];
     sel = firstEmpty();
     draw(); ctx.startTimer();
   }
@@ -1016,6 +1079,7 @@ function mathGame(ctx) {
     board.replaceChildren(...out);
     tray.replaceChildren(...chips.map((ch, i) => h("button", { class: "chip" + (ch.cell != null ? " gone" : ""), onclick: () => tapChip(i) }, ch.v)));
     { const hid = [...cellsMap.values()].filter(c => c.hidden); ctx.progress(hid.filter(c => c.chip != null && chips[c.chip].v === c.ans).length / hid.length); }
+    ctx.canUndo(mhist.length > 0 && !over);
     ctx.stat("left", "To place", chips.filter(c => c.cell == null).length);
     ctx.stat("hints", "Hints", hints);
   }
@@ -1026,7 +1090,7 @@ function mathGame(ctx) {
     const cell = cellsMap.get(k);
     bad.clear();
     if (locked.has(k)) { draw(); return; }
-    if (cell.chip != null) { free(cell); sel = k; } else sel = k;
+    if (cell.chip != null) { snapM(); free(cell); sel = k; } else sel = k;
     draw();
   }
   function tapChip(i) {
@@ -1035,7 +1099,7 @@ function mathGame(ctx) {
     if (!sel || locked.has(sel)) sel = firstEmpty();
     if (!sel) return;
     const cell = cellsMap.get(sel);
-    free(cell); chips[i].cell = sel; cell.chip = i;
+    snapM(); free(cell); chips[i].cell = sel; cell.chip = i;
     sel = firstEmpty();
     draw(); check();
   }
@@ -1067,10 +1131,17 @@ function mathGame(ctx) {
     free(target);
     if (chips[ci].cell != null) free(cellsMap.get(chips[ci].cell));
     chips[ci].cell = key(target.r, target.c); target.chip = ci;
-    locked.add(key(target.r, target.c)); hints--; bad.clear(); msg.textContent = "";
+    locked.add(key(target.r, target.c)); hints--; bad.clear(); msg.textContent = ""; mhist = [];
     sel = firstEmpty(); draw(); check();
   }
-  ctx.controls.append(btn("💡 Hint", hint));
+  function undo() {
+    if (over || !mhist.length) return;
+    const prev = mhist.pop();
+    chips.forEach((c, i) => c.cell = prev[i]); cellsMap.forEach(c => { if (c.hidden) c.chip = null; });
+    chips.forEach((c, i) => { if (c.cell) cellsMap.get(c.cell).chip = i; });
+    bad.clear(); msg.textContent = ""; sel = firstEmpty(); draw();
+  }
+  ctx.bar({ undo, hint });
   ctx.onLevel(newGame);
 }
 
@@ -1210,7 +1281,7 @@ function quizGame(kind) {
     }
     const onKey = e => { if (!ctx.modalOpen && /^[1-4]$/.test(e.key)) pick(+e.key - 1); };
     document.addEventListener("keydown", onKey); ctx.onStop(() => document.removeEventListener("keydown", onKey));
-    ctx.controls.append(btn("💡 50:50", hint));
+    ctx.bar({ hint });          // answers are final, so Undo stays greyed out
     ctx.onLevel(newGame);
   };
 }
@@ -1287,6 +1358,7 @@ function pathGame(ctx) {
         sv("text", { x, y, "text-anchor": "middle", "dominant-baseline": "central", style: "font-size:.34px;font-weight:800;fill:var(--bg);pointer-events:none" }, num));
     }
     svg.replaceChildren(...k);
+    ctx.canUndo(hist.length > 0 && !over);
     ctx.stat("fill", "Filled", path.length + "/" + n * n); ctx.stat("dot", "Next dot", Math.min(D, dotsIn() + 1)); ctx.stat("hints", "Hints", hints);
     ctx.progress(path.length / (n * n));
   }
@@ -1337,7 +1409,7 @@ function pathGame(ctx) {
     let l = 0; while (l < path.length && path[l] === sol[l]) l++;
     hist.push(path.slice()); path = sol.slice(0, Math.min(sol.length, l + 3)); hints--; draw(); checkWin();
   }
-  ctx.controls.append(btn("↶ Undo", undo), btn("⟲ Reset", reset), btn("💡 Hint", hint));
+  ctx.bar({ undo, hint, extra: [btn("Reset", reset)] });
   ctx.onLevel(newGame);
 }
 
@@ -1394,6 +1466,7 @@ function wordGame(ctx) {
     for (const f of found) { const s = free.find(s => s.L === f.word.length && !s.word); if (s) s.word = f.word; }
     slotsEl.replaceChildren(...slots.map(s => h("div", { class: "slotrow" }, Array.from({ length: s.L }, (_, i) => h("div", { class: "sbox" + (s.word ? " f" : "") }, s.word ? s.word[i] : "")))));
     const done = found.reduce((a, f) => a + f.cells.length, 0);
+    ctx.canUndo(found.length > 0 && !over);
     ctx.stat("words", "Words", found.length + "/" + lens.length); ctx.stat("hints", "Hints", hints);
     ctx.progress(done / total());
   }
@@ -1438,7 +1511,7 @@ function wordGame(ctx) {
     say(`Hint: a ${w.word.length}-letter word lives in the outlined cells`);
     setTimeout(() => { hintCells = new Set(); if (current) draw(); }, 3500);
   }
-  ctx.controls.append(btn("↶ Undo", undo), btn("💡 Hint", hint));
+  ctx.bar({ undo, hint });
   ctx.onLevel(newGame);
 }
 
@@ -1496,6 +1569,7 @@ function mergeGame(ctx) {
         sv("path", { d: `M ${bx - dx * .28 + dy * .1} ${by - dy * .28 - dx * .1} L ${bx - dx * .18} ${by - dy * .18} L ${bx - dx * .28 - dy * .1} ${by - dy * .28 + dx * .1}`, style: "fill:none;stroke:var(--ink);stroke-width:.07;stroke-linecap:round;stroke-linejoin:round;pointer-events:none" }));
     }
     svg.replaceChildren(...k);
+    ctx.canUndo(hist.length > 0 && !over);
     ctx.stat("left", "Numbers left", count()); ctx.stat("moves", "Moves", moves); ctx.stat("hints", "Hints", hints);
     ctx.progress(1 - (count() - 1) / (init - 1));
   }
@@ -1534,7 +1608,7 @@ function mergeGame(ctx) {
     if (!sol) { msg.textContent = "Dead end — undo a move."; msg.className = "msg bad"; return; }
     hints--; hintPair = sol[0]; sel = -1; draw();
   }
-  ctx.controls.append(btn("↶ Undo", undo), btn("💡 Hint", hint));
+  ctx.bar({ undo, hint });
   ctx.onLevel(newGame);
 }
 
@@ -1580,6 +1654,7 @@ const GAMES = {
 
 Ads.banner($("#banner"));
 showMenu();
+Online.check().then(ok => { if (ok) Ads.appOpen(); });
 </script>
 </body>
 </html>

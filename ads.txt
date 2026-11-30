@@ -1,0 +1,3 @@
+# ads.txt — required by Google AdSense / Ad Manager. Host this file at the root of your domain
+# (https://your-domain/ads.txt). Replace pub-XXXXXXXXXXXXXXXX with your publisher ID.
+google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0
