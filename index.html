@@ -73,6 +73,15 @@ h1,h2,p{margin:0}
 .sheet p{color:var(--muted)}
 .sheet .row{display:flex;gap:10px;justify-content:center;margin-top:8px}
 
+/* level bar */
+.lvlbar{display:flex;align-items:center;justify-content:center;gap:12px;margin:0 0 6px}
+.lvlname{display:flex;align-items:center;gap:8px;font-size:16px}
+.diff{font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;background:var(--accent-soft);color:#1d3f8f}
+.diff[data-d="Easy"]{background:var(--good-soft);color:var(--good)}
+.diff[data-d="Hard"]{background:var(--accent);color:#fff}
+.diff[data-d="Super Hard"]{background:var(--ink);color:var(--bg)}
+.icon.sm{width:34px;height:34px;font-size:13px}
+.icon:disabled{opacity:.3}
 /* 1. slide */
 .slide{--w:min(92vw,480px,44vh);width:var(--w);aspect-ratio:1;display:grid;grid-template-columns:repeat(var(--n),1fr);gap:calc(var(--w)/var(--n)*.05);padding:10px;background:var(--board);border-radius:14px}
 .tile{border:0;border-radius:10px;background:var(--tile);color:var(--tile-ink);font-weight:800;font-size:calc(var(--w)/var(--n)*.42);box-shadow:0 3px 0 var(--tile-edge);padding:0}
@@ -200,6 +209,9 @@ const store = {
 };
 let rng = Math.random;
 const rand = n => Math.floor(rng() * n);
+const LEVEL_COUNT = 1000;
+const DIFFS = ["Easy", "Medium", "Hard", "Super Hard"];
+const hashStr = str => { let x = 2166136261; for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
 function seeded(seed) {
   let a = seed >>> 0;
   return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -322,7 +334,7 @@ window.addEventListener("resize", fit);
 
 /* ---------- shell ---------- */
 let net = null, screen = "menu";
-const lobbyCfg = { game: "slide", mode: store.get("mode", "numbers"), n: 4, level: "Easy" };
+const lobbyCfg = { game: "slide", mode: store.get("mode", "numbers") };
 
 function stopCurrent() {
   if (current) current.stop();
@@ -340,12 +352,12 @@ function showMenu() {
   const nativeAd = Ads.nativeCard();
   const drawCards = () => {
     cards.replaceChildren(...Object.entries(GAMES).map(([key, g]) => {
-      const best = store.get("best_" + g.bestKey(), null);
+      const unl = store.get("unlock_" + key, 1), cur = Math.min(store.get("cur_" + key, 1), unl);
       const tag = g.uses === "mode" ? (mode === "letters" ? "ABC" : "123") : g.uses === "letters" ? "ABC" : "123";
       return h("button", { class: "gcard", title: g.desc, onclick: () => openGame(key) },
         h("div", { class: "ic" }, g.icon), h("b", {}, g.title),
         h("i", {}, tag + (g.uses === "mode" ? " · switchable" : "")),
-        best != null ? h("span", {}, "Best " + g.fmtBest(best)) : null);
+        h("span", {}, "Level " + cur + " · " + (unl - 1) + " solved"));
     }), ...(nativeAd ? [nativeAd] : []));
   };
   drawSeg(); drawCards();
@@ -442,13 +454,12 @@ function showLobby() {
       pick.replaceChildren(...Object.entries(GAMES).map(([k, g]) => h("button", { class: lobbyCfg.game === k ? "on" : "", onclick: () => { lobbyCfg.game = k; draw(); } }, g.icon + " " + g.title)));
       const g = GAMES[lobbyCfg.game], o = [];
       if (g.uses === "mode") o.push(h("div", { class: "seg" }, ...[["numbers", "123"], ["letters", "ABC"]].map(([k, t]) => h("button", { class: lobbyCfg.mode === k ? "on" : "", onclick: () => { lobbyCfg.mode = k; draw(); } }, t))));
-      if (lobbyCfg.game === "slide") o.push(h("div", { class: "seg" }, ...[3, 4, 5].map(sz => h("button", { class: lobbyCfg.n === sz ? "on" : "", onclick: () => { lobbyCfg.n = sz; draw(); } }, sz + "×" + sz))));
-      if (["math", "arith", "algebra", "path", "word", "merge"].includes(lobbyCfg.game)) o.push(h("div", { class: "seg" }, ...Object.keys(LEVELS).map(l => h("button", { class: lobbyCfg.level === l ? "on" : "", onclick: () => { lobbyCfg.level = l; draw(); } }, l))));
+      o.push(h("small", { class: "help" }, `A random level out of ${LEVEL_COUNT} is picked for the race.`));
       opts.replaceChildren(...o);
     };
     draw();
     const start = btn("▶ Start race", () => {
-      const cfg = { ...lobbyCfg, seed: Math.floor(Math.random() * 2 ** 31) };
+      const cfg = { game: lobbyCfg.game, mode: lobbyCfg.mode, levelN: 1 + Math.floor(Math.random() * LEVEL_COUNT) };
       net.send({ t: "start", cfg }); openGame(cfg.game, { cfg });
     }, "primary");
     start.disabled = !net.connected;
@@ -466,7 +477,25 @@ function openGame(key, mp = null) {
 function startGame(key, mp = null) {
   stopCurrent(); screen = "game";
   const g = GAMES[key];
-  rng = mp ? seeded(mp.cfg.seed) : Math.random;
+  // ----- levels: 1000 per game, each with a fixed seed and a randomly assigned difficulty
+  const unlockKey = "unlock_" + key, curKey = "cur_" + key;
+  let levelN = mp ? mp.cfg.levelN : Math.min(store.get(curKey, 1), store.get(unlockKey, 1)), loader = null;
+  const levelInfo = n => ({ n, diff: DIFFS[Math.floor(seeded(hashStr(key + ":" + n + ":d"))() * DIFFS.length)] });
+  const lvlTitle = h("b", {}), diffChip = h("span", { class: "diff" });
+  const prevB = h("button", { class: "icon sm", "aria-label": "Previous level", onclick: () => goLevel(levelN - 1) }, "◀");
+  const nextB = h("button", { class: "icon sm", "aria-label": "Next level", onclick: () => goLevel(levelN + 1) }, "▶");
+  const lvlbar = h("div", { class: "lvlbar" }, mp ? null : prevB, h("div", { class: "lvlname" }, lvlTitle, diffChip), mp ? null : nextB);
+  function goLevel(n) {
+    const unlocked = store.get(unlockKey, 1);
+    if (n < 1 || n > LEVEL_COUNT || (!mp && n > unlocked)) return;
+    levelN = n; if (!mp) store.set(curKey, n);
+    ctx.level = levelInfo(n);
+    rng = seeded(hashStr(key + ":" + n));          // same level = same puzzle on every device
+    lvlTitle.textContent = "Level " + n; diffChip.textContent = ctx.level.diff; diffChip.dataset.d = ctx.level.diff;
+    prevB.disabled = n <= 1; nextB.disabled = n >= Math.min(LEVEL_COUNT, unlocked);
+    if (modal) { modal.remove(); modal = null; }
+    if (loader) loader();
+  }
   const timerEl = h("span", { class: "timer" }, "0:00");
   const stats = h("div", { class: "stats" });
   const body = h("div", { class: "game-body" });
@@ -480,7 +509,7 @@ function startGame(key, mp = null) {
   }
   app.replaceChildren(
     h("header", { class: "bar" }, h("button", { class: "icon", "aria-label": "Back", onclick: mp ? showLobby : showMenu }, "←"), h("h1", {}, g.title), timerEl),
-    ...(vs ? [vs] : []), stats, body, controls);
+    ...(vs ? [vs] : []), lvlbar, stats, body, controls);
   let secs = 0, iv = null, modal = null, ended = false, meDnf = false, oppDnf = false;
   const cleanups = [];
   const statEls = {};
@@ -491,7 +520,8 @@ function startGame(key, mp = null) {
   };
   const mpButtons = () => [btn("Back to lobby", showLobby, "primary"), btn("Leave room", leaveRoom)];
   const ctx = {
-    body, controls, mode: mp ? mp.cfg.mode : mode, cfg: mp ? mp.cfg : null, mp: !!mp,
+    body, controls, mode: mp ? mp.cfg.mode : mode, cfg: mp ? mp.cfg : null, mp: !!mp, level: levelInfo(levelN),
+    onLevel(fn) { loader = fn; },
     onStop: fn => cleanups.push(fn),
     startTimer() { secs = 0; timerEl.textContent = "0:00"; clearInterval(iv); iv = setInterval(() => { secs++; timerEl.textContent = fmt(secs); }, 1000); },
     stopTimer() { clearInterval(iv); return secs; },
@@ -508,7 +538,7 @@ function startGame(key, mp = null) {
     },
     best(val, lowerIsBetter = true) {
       if (mp) return { best: val, isNew: false };
-      const k = "best_" + g.bestKey();
+      const k = "best_" + key + "_" + levelN;
       const old = store.get(k, null);
       const isNew = old == null || (lowerIsBetter ? val < old : val > old);
       if (isNew) store.set(k, val);
@@ -521,7 +551,12 @@ function startGame(key, mp = null) {
         showModal("🏆 You win!", [lines[0], "You finished first."], mpButtons());
         return;
       }
-      showModal(title, [...lines, Ads.nativeCard()].filter(Boolean), [btn("Play again", () => { modal.remove(); modal = null; again(); }, "primary"), btn("Menu", showMenu)]);
+      const unlocked = Math.max(store.get(unlockKey, 1), Math.min(LEVEL_COUNT, levelN + 1));
+      store.set(unlockKey, unlocked); nextB.disabled = levelN >= Math.min(LEVEL_COUNT, unlocked);
+      const last = levelN >= LEVEL_COUNT, btns = [];
+      if (!last) btns.push(btn("Next level ▶", () => { modal.remove(); modal = null; Ads.maybeInterstitial(() => goLevel(levelN + 1)); }, "primary"));
+      btns.push(btn("Replay", () => goLevel(levelN)), btn("Menu", showMenu));
+      showModal(last ? "All " + LEVEL_COUNT + " levels done! 🏆" : title, [`Level ${levelN} · ${ctx.level.diff}`, ...lines, Ads.nativeCard()].filter(Boolean), btns);
     },
     reward(text, onGrant) {     // offer a rewarded video (solo play only)
       if (mp) return;
@@ -545,7 +580,7 @@ function startGame(key, mp = null) {
     };
   }
   g.run(ctx);
-  if (mp) controls.querySelectorAll(".solo").forEach(e => e.remove());
+  goLevel(levelN);
 }
 
 /* ======================================================================
@@ -553,10 +588,9 @@ function startGame(key, mp = null) {
    ====================================================================== */
 function slideGame(ctx) {
   const letters = ctx.mode === "letters";
-  const label = v => letters ? String.fromCharCode(64 + v) : String(v);
-  let n = ctx.cfg ? ctx.cfg.n : store.get("slideN", 4), tiles = [], hist = [], moves = 0, hintIdx = -1, solved = false;
+  const label = v => !letters ? String(v) : String.fromCharCode(v <= 26 ? 64 + v : 70 + v);   // A–Z then a, b, c…
+  let n = 4, tiles = [], hist = [], moves = 0, hintIdx = -1, solved = false;
   const board = h("div", { class: "slide" });
-  const sizeSeg = h("div", { class: "seg solo" });
   ctx.body.append(board, h("p", { class: "help" }, `Slide the ${letters ? "letters into A, B, C…" : "numbers into order 1, 2, 3…"} Tap any tile in the blank's row or column.`));
 
   const total = () => n * n;
@@ -603,6 +637,7 @@ function slideGame(ctx) {
     setTimeout(() => { hintIdx = -1; if (current) draw(); }, 1600);
   }
   function newGame() {
+    n = { Easy: 3, Medium: 4, Hard: 5, "Super Hard": 6 }[ctx.level.diff];
     solved = false; moves = 0; hist = []; hintIdx = -1;
     do {
       tiles = Array.from({ length: total() }, (_, i) => (i + 1) % total());
@@ -617,16 +652,14 @@ function slideGame(ctx) {
     } while (isSolved());
     draw(); ctx.startTimer();
   }
-  const drawSizes = () => sizeSeg.replaceChildren(...[3, 4, 5].map(s =>
-    h("button", { class: s === n ? "on" : "", onclick: () => { n = s; store.set("slideN", s); drawSizes(); newGame(); } }, `${s}×${s}`)));
-  drawSizes();
-  ctx.controls.append(sizeSeg, btn("↶ Undo", undo), btn("💡 Hint", hint), btn("⟳ New", newGame, "solo"));
-  newGame();
+  ctx.controls.append(btn("↶ Undo", undo), btn("💡 Hint", hint));
+  ctx.onLevel(newGame);
 }
 
 /* ======================================================================
    2. FIND PAIRS & SUMS OF 10  (Number Match)
    ====================================================================== */
+const MATCH_LV = { Easy: { rows: 4, plus: 5, hints: 6 }, Medium: { rows: 5, plus: 4, hints: 5 }, Hard: { rows: 6, plus: 3, hints: 4 }, "Super Hard": { rows: 7, plus: 2, hints: 3 } };
 function matchGame(ctx) {
   const letters = ctx.mode === "letters";
   const label = v => letters ? String.fromCharCode(64 + v) : String(v);
@@ -700,12 +733,13 @@ function matchGame(ctx) {
     hintsLeft--; hintPair = p; sel = -1; draw();
   }
   function newGame() {
-    cells = Array.from({ length: COLS * 5 }, () => ({ v: 1 + rand(9), done: false })); totalEver = cells.length;
-    sel = -1; score = 0; plusLeft = 4; hintsLeft = 5; hintPair = null; over = false; msg.textContent = "";
+    const L = MATCH_LV[ctx.level.diff];
+    cells = Array.from({ length: COLS * L.rows }, () => ({ v: 1 + rand(9), done: false })); totalEver = cells.length;
+    sel = -1; score = 0; plusLeft = L.plus; hintsLeft = L.hints; hintPair = null; over = false; msg.textContent = "";
     draw(); ctx.startTimer();
   }
-  ctx.controls.append(plusBtn, hintBtn, btn("⟳ New", newGame, "solo"));
-  newGame();
+  ctx.controls.append(plusBtn, hintBtn);
+  ctx.onLevel(newGame);
 }
 
 /* ======================================================================
@@ -796,7 +830,7 @@ function crossGame(ctx) {
   const entrySolved = e => entryCells(e).every(([r, c]) => user.get(key(r, c)) === cells.get(key(r, c)).ch);
 
   function build() {
-    entries = generateCrossword(9);
+    entries = generateCrossword({ Easy: 6, Medium: 8, Hard: 10, "Super Hard": 12 }[ctx.level.diff]);
     minR = Math.min(...entries.map(e => e.r)); minC = Math.min(...entries.map(e => e.c));
     const maxR = Math.max(...entries.map(e => e.r + (e.dir === "D" ? e.word.length - 1 : 0)));
     const maxC = Math.max(...entries.map(e => e.c + (e.dir === "A" ? e.word.length - 1 : 0)));
@@ -904,8 +938,8 @@ function crossGame(ctx) {
     if (i === 2) r.append(h("button", { class: "wide", "aria-label": "Delete", onclick: backspace }, "⌫"));
     kb.append(r);
   });
-  ctx.controls.append(btn("✔ Check", check), btn("💡 Hint letter", hint), btn("⟳ New", build, "solo"));
-  build();
+  ctx.controls.append(btn("✔ Check", check), btn("💡 Hint letter", hint));
+  ctx.onLevel(build);
 }
 
 /* ======================================================================
@@ -915,20 +949,20 @@ const MOPS = { "+": (a, b) => a + b, "−": (a, b) => a - b, "×": (a, b) => a *
 const LEVELS = {
   Easy: { ops: ["+", "−"], max: 20, hide: 5 },
   Medium: { ops: ["+", "−", "×"], max: 40, hide: 7 },
-  Hard: { ops: ["+", "−", "×", "÷"], max: 60, hide: 9 }
+  Hard: { ops: ["+", "−", "×", "÷"], max: 60, hide: 9 },
+  "Super Hard": { ops: ["+", "−", "×", "÷"], max: 99, hide: 11 }
 };
 
 function mathGame(ctx) {
-  let level = ctx.cfg ? ctx.cfg.level : store.get("mathLevel", "Easy"), cellsMap, eqs, chips, sel, locked, bad, hints, over;
+  let cellsMap, eqs, chips, sel, locked, bad, hints, over;
   const board = h("div", { class: "mx" });
   const tray = h("div", { class: "tray" });
   const msg = h("div", { class: "msg" });
-  const levelSeg = h("div", { class: "seg solo" });
   ctx.body.append(board, msg, tray, h("p", { class: "help" }, "Tap an empty box, then tap a number below to place it. Every row and column equation must be true. Tap a placed number to take it back."));
 
   const key = (r, c) => r + "," + c;
   function generate() {
-    const L = LEVELS[level];
+    const L = LEVELS[ctx.level.diff];
     // two squares sharing the middle column: 7 equations, 6 corner numbers, 7 middle numbers
     const defs = [];
     const rowEq = (r, c0) => defs.push(Array.from({ length: 5 }, (_, i) => [r, c0 + i]));
@@ -1015,7 +1049,7 @@ function mathGame(ctx) {
     if (!failing.length) {
       over = true; const t = ctx.stopTimer(), r = ctx.best(t);
       draw();
-      ctx.win("Solved! 🎉", [`${level} level in ${fmt(t)}`, r.isNew ? "New best time!" : `Best: ${fmt(r.best)}`], newGame);
+      ctx.win("Solved! 🎉", [`Solved in ${fmt(t)}`, r.isNew ? "New best time!" : `Best: ${fmt(r.best)}`], newGame);
     } else {
       failing.forEach(d => d.forEach(([r, c]) => { if (cellsMap.get(key(r, c)).kind === "num") bad.add(key(r, c)); }));
       msg.textContent = "Some equations don't work yet — they're highlighted in red."; msg.className = "msg bad"; draw();
@@ -1036,11 +1070,8 @@ function mathGame(ctx) {
     locked.add(key(target.r, target.c)); hints--; bad.clear(); msg.textContent = "";
     sel = firstEmpty(); draw(); check();
   }
-  const drawLevels = () => levelSeg.replaceChildren(...Object.keys(LEVELS).map(l =>
-    h("button", { class: l === level ? "on" : "", onclick: () => { level = l; store.set("mathLevel", l); drawLevels(); newGame(); } }, l)));
-  drawLevels();
-  ctx.controls.append(levelSeg, btn("💡 Hint", hint), btn("⟳ New", newGame, "solo"));
-  newGame();
+  ctx.controls.append(btn("💡 Hint", hint));
+  ctx.onLevel(newGame);
 }
 
 /* ======================================================================
@@ -1055,7 +1086,7 @@ const lin = (a, b) => {                      // "3x + 5", "x − 4", "−2x"
 const pickOf = a => a[rand(a.length)];
 
 function arithQ(level) {
-  let a, b, c, ans, text;
+  let a, b, c, d, ans, text;
   if (level === "Easy") {
     const op = pickOf(["+", "−"]); a = 2 + rand(40); b = 2 + rand(40);
     if (op === "−" && b > a) [a, b] = [b, a];
@@ -1067,13 +1098,19 @@ function arithQ(level) {
     else if (op === "×") { a = 2 + rand(11); b = 2 + rand(11); ans = a * b; }
     else { b = 2 + rand(11); ans = 2 + rand(11); a = b * ans; }
     text = `${a} ${op} ${b}`;
-  } else {
+  } else if (level === "Hard") {
     const form = rand(5); a = 2 + rand(12); b = 2 + rand(12); c = 2 + rand(20);
     if (form === 0) { ans = a + b * c; text = `${a} + ${b} × ${c}`; }
     else if (form === 1) { ans = (a + c) * b; text = `(${a} + ${c}) × ${b}`; }
     else if (form === 2) { ans = a * b - c; text = `${a} × ${b} − ${c}`; }
     else if (form === 3) { const d = 2 + rand(9); ans = b * c + a; text = `${b * d} ÷ ${d} × ${c} + ${a}`; }
     else { a = 11 + rand(30); b = 3 + rand(9); ans = a * b; text = `${a} × ${b}`; }
+  } else {                                         // Super Hard: multi-step, bigger numbers
+    const form = rand(4);
+    if (form === 0) { a = 12 + rand(40); b = 3 + rand(9); c = 12 + rand(40); d = 3 + rand(9); ans = a * b + c * d; text = `${a} × ${b} + ${c} × ${d}`; }
+    else if (form === 1) { b = 3 + rand(9); c = 2 + rand(9); a = b * (2 + rand(12)); d = 10 + rand(60); ans = a / b * c - d; text = `${a} ÷ ${b} × ${c} − ${d}`; }
+    else if (form === 2) { a = 101 + rand(400); b = 3 + rand(7); c = 10 + rand(90); ans = a * b + c; text = `${a} × ${b} + ${c}`; }
+    else { a = 11 + rand(15); b = 2 + rand(9); ans = a * a - b; text = `${a} × ${a} − ${b}`; }
   }
   return { text, ans };
 }
@@ -1093,13 +1130,25 @@ function algebraQ(level) {
     else if (f === 1) { b = 1 + rand(a * x - 1); text = `${a}x − ${b} = ${a * x - b}`; }
     else if (f === 2) { x = a * (1 + rand(8)); text = `x ÷ ${a} + ${b} = ${x / a + b}`; }
     else text = `${a}(x + ${b}) = ${a * (x + b)}`;
-  } else {
+  } else if (level === "Hard") {
     const f = rand(4);
     x = rand(21) - 8; if (x === 0) x = 5;
     if (f === 0) { a = 3 + rand(6); c = 1 + rand(a - 2); b = 1 + rand(15); d = (a - c) * x + b; text = `${lin(a, b)} = ${lin(c, d)}`; }
     else if (f === 1) { a = 2 + rand(6); b = 1 + rand(9); c = 1 + rand(15); text = `${a}(x + ${b}) − ${c} = ${fmtN(a * (x + b) - c)}`; }
     else if (f === 2) { a = 2 + rand(6); c = 2 + rand(8); b = a * c - x; text = `(x ${b < 0 ? "−" : "+"} ${Math.abs(b)}) ÷ ${a} = ${c}`; }
     else { a = -(2 + rand(6)); b = 1 + rand(20); text = `${fmtN(a)}x + ${b} = ${fmtN(a * x + b)}`; }
+  } else {                                         // Super Hard: brackets and unknowns on both sides
+    const f = rand(3);
+    x = rand(31) - 12; if (x === 0) x = -7;
+    if (f === 0) {
+      a = 2 + rand(5); b = rand(19) - 9 || 4; c = 1 + rand(8); if (c === a) c = a + 1;
+      d = a * (x + b) - c * x; text = `${a}(x ${b < 0 ? "−" : "+"} ${Math.abs(b)}) = ${lin(c, d)}`;
+    } else if (f === 1) {
+      a = -(2 + rand(6)); c = 1 + rand(6); b = rand(31) - 15; d = (a - c) * x + b; text = `${lin(a, b)} = ${lin(c, d)}`;
+    } else {
+      a = 2 + rand(7); const q = rand(15) - 7; b = a * q - x; c = 1 + rand(12); d = q - c;
+      text = (b === 0 ? `x ÷ ${a}` : `(x ${b < 0 ? "−" : "+"} ${Math.abs(b)}) ÷ ${a}`) + ` − ${c} = ${fmtN(d)}`;
+    }
   }
   return { text, ans: x };
 }
@@ -1112,10 +1161,8 @@ function makeOptions(ans) {
 function quizGame(kind) {
   const gen = kind === "arith" ? arithQ : algebraQ, N = 10;
   return ctx => {
-    let level = ctx.cfg ? ctx.cfg.level : store.get(kind + "Level", "Easy");
     let qs, qi, mistakes, hints, locked, off, state;
     const card = h("div", { class: "qcard" }), optsEl = h("div", { class: "opts" }), msg = h("div", { class: "msg" });
-    const levelSeg = h("div", { class: "seg solo" });
     ctx.body.append(card, optsEl, msg, h("p", { class: "help" }, "Pick the right answer — a wrong pick adds a 3 second penalty. Keys 1–4 also work."));
 
     const render = () => {
@@ -1157,17 +1204,14 @@ function quizGame(kind) {
       hints--; wrongs.forEach(k => off.add(k)); render();
     }
     function newGame() {
-      qs = Array.from({ length: N }, () => { const q = gen(level); q.opts = makeOptions(q.ans); return q; });
+      qs = Array.from({ length: N }, () => { const q = gen(ctx.level.diff); q.opts = makeOptions(q.ans); return q; });
       qi = 0; mistakes = 0; hints = 3; locked = false; off = new Set(); state = []; msg.textContent = ""; msg.className = "msg";
       render(); ctx.startTimer();
     }
     const onKey = e => { if (!ctx.modalOpen && /^[1-4]$/.test(e.key)) pick(+e.key - 1); };
     document.addEventListener("keydown", onKey); ctx.onStop(() => document.removeEventListener("keydown", onKey));
-    const drawLevels = () => levelSeg.replaceChildren(...Object.keys(LEVELS).map(l =>
-      h("button", { class: l === level ? "on" : "", onclick: () => { level = l; store.set(kind + "Level", l); drawLevels(); newGame(); } }, l)));
-    drawLevels();
-    ctx.controls.append(levelSeg, btn("💡 50:50", hint), btn("⟳ New", newGame, "solo"));
-    newGame();
+    ctx.controls.append(btn("💡 50:50", hint));
+    ctx.onLevel(newGame);
   };
 }
 
@@ -1203,14 +1247,9 @@ function dragGrid(el, getN, { start, over, end }) {
   const up = () => { if (down) { down = false; end(); } };
   el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
 }
-const levelPicker = (levels, getLevel, setLevel) => {
-  const seg = h("div", { class: "seg solo" });
-  const draw = () => seg.replaceChildren(...Object.keys(levels).map(l => h("button", { class: l === getLevel() ? "on" : "", onclick: () => { setLevel(l); draw(); } }, l)));
-  draw(); return seg;
-};
 
 /* ---------- Dot Path: connect the dots in order, fill every cell ---------- */
-const PATH_LV = { Easy: { n: 5, dots: 5, walls: 5 }, Medium: { n: 6, dots: 7, walls: 10 }, Hard: { n: 7, dots: 9, walls: 16 } };
+const PATH_LV = { Easy: { n: 5, dots: 5, walls: 5 }, Medium: { n: 6, dots: 7, walls: 10 }, Hard: { n: 7, dots: 9, walls: 16 }, "Super Hard": { n: 8, dots: 12, walls: 24 } };
 function hamiltonPath(n) {                    // random Hamiltonian path via "backbite" moves
   let path = [];
   for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) path.push(r % 2 === 0 ? r * n + k : r * n + (n - 1 - k));
@@ -1223,7 +1262,6 @@ function hamiltonPath(n) {                    // random Hamiltonian path via "ba
   return path;
 }
 function pathGame(ctx) {
-  let level = ctx.cfg ? ctx.cfg.level : store.get("pathLevel", "Easy");
   let n = 5, sol, dotAt, dotCell, D, walls, path, hist, hints, over, snapshot;
   const svg = sv("svg", { class: "board" }), msg = h("div", { class: "msg" });
   ctx.body.append(svg, msg, h("p", { class: "help" }, "Drag from dot 1 through the dots in order and fill every cell. Black bars are walls. Drag backwards to undo."));
@@ -1278,7 +1316,7 @@ function pathGame(ctx) {
     }
   });
   function newGame() {
-    const L = PATH_LV[level]; n = L.n; D = L.dots; sol = hamiltonPath(n);
+    const L = PATH_LV[ctx.level.diff]; n = L.n; D = L.dots; sol = hamiltonPath(n);
     const idxs = [0, sol.length - 1, ...shuffle(Array.from({ length: sol.length - 2 }, (_, i) => i + 1)).slice(0, D - 2)].sort((a, b) => a - b);
     dotAt = new Map(); dotCell = {}; idxs.forEach((ix, k) => { dotAt.set(sol[ix], k + 1); dotCell[k + 1] = sol[ix]; });
     const pos = new Map(sol.map((c, i) => [c, i])), cand = [];
@@ -1299,13 +1337,12 @@ function pathGame(ctx) {
     let l = 0; while (l < path.length && path[l] === sol[l]) l++;
     hist.push(path.slice()); path = sol.slice(0, Math.min(sol.length, l + 3)); hints--; draw(); checkWin();
   }
-  ctx.controls.append(levelPicker(PATH_LV, () => level, l => { level = l; store.set("pathLevel", l); newGame(); }),
-    btn("↶ Undo", undo), btn("⟲ Reset", reset), btn("💡 Hint", hint), btn("⟳ New", newGame, "solo"));
-  newGame();
+  ctx.controls.append(btn("↶ Undo", undo), btn("⟲ Reset", reset), btn("💡 Hint", hint));
+  ctx.onLevel(newGame);
 }
 
 /* ---------- Word Trail: swipe letters into words that use every open cell ---------- */
-const WORD_LV = { Easy: { n: 4, lens: [3, 4, 5] }, Medium: { n: 5, lens: [3, 4, 5, 6] }, Hard: { n: 5, lens: [4, 5, 6, 6] } };
+const WORD_LV = { Easy: { n: 4, lens: [3, 4, 5] }, Medium: { n: 5, lens: [3, 4, 5, 6] }, Hard: { n: 5, lens: [4, 5, 6, 6] }, "Super Hard": { n: 6, lens: [4, 5, 5, 6, 6] } };
 const EXTRA_WORDS = ("CAT DOG SUN SKY SEA ICE FOX OWL BEE ANT CAR BUS PEN CUP HAT MAP BOX KEY TOY RED TEN ART BAT EGG JAM LEG NET OAK PIE RUG TEA ZOO " +
   "LAMP DOOR ROAD SHIP FARM CAKE LION BEAR FROG WOLF DUCK MILK RICE SALT SAND LEAF HAND FOOT NOSE").split(" ");
 const WORD_SET = new Set(), WORD_POOL = {};
@@ -1333,7 +1370,6 @@ function genWordGrid(level) {
   throw new Error("could not build a word grid");
 }
 function wordGame(ctx) {
-  let level = ctx.cfg ? ctx.cfg.level : store.get("wordLevel", "Easy");
   let n, grid, solWords, lens, found, sel, hintCells, hints, over, msgT;
   const svg = sv("svg", { class: "board" }), slotsEl = h("div", { class: "slots" }), msg = h("div", { class: "msg" });
   ctx.body.append(svg, slotsEl, msg);
@@ -1388,7 +1424,7 @@ function wordGame(ctx) {
     }
   });
   function newGame() {
-    const g = genWordGrid(level); n = g.n; grid = g.grid; solWords = g.words; lens = WORD_LV[level].lens;
+    const g = genWordGrid(ctx.level.diff); n = g.n; grid = g.grid; solWords = g.words; lens = WORD_LV[ctx.level.diff].lens;
     found = []; sel = []; hintCells = new Set(); hints = 3; over = false; msg.textContent = "";
     svg.setAttribute("viewBox", `0 0 ${n} ${n}`); draw(); ctx.startTimer();
   }
@@ -1402,13 +1438,12 @@ function wordGame(ctx) {
     say(`Hint: a ${w.word.length}-letter word lives in the outlined cells`);
     setTimeout(() => { hintCells = new Set(); if (current) draw(); }, 3500);
   }
-  ctx.controls.append(levelPicker(WORD_LV, () => level, l => { level = l; store.set("wordLevel", l); newGame(); }),
-    btn("↶ Undo", undo), btn("💡 Hint", hint), btn("⟳ New", newGame, "solo"));
-  newGame();
+  ctx.controls.append(btn("↶ Undo", undo), btn("💡 Hint", hint));
+  ctx.onLevel(newGame);
 }
 
 /* ---------- Merge Down: merge equal neighbours until one number remains ---------- */
-const MERGE_LV = { Easy: { n: 3, cells: 6 }, Medium: { n: 3, cells: 9 }, Hard: { n: 4, cells: 12 } };
+const MERGE_LV = { Easy: { n: 3, cells: 6 }, Medium: { n: 3, cells: 9 }, Hard: { n: 4, cells: 12 }, "Super Hard": { n: 4, cells: 14 } };
 function mergeMoves(st, n) {
   const mv = [];
   for (let i = 0; i < st.length; i++) if (st[i]) for (const j of gridNbrs(i, n)) if (st[j] === st[i]) mv.push([i, j]);   // i merges into j
@@ -1427,7 +1462,7 @@ function solveMerge(st, n) {
 function genMerge(level) {
   const { n, cells } = MERGE_LV[level];
   for (let t = 0; t < 2000; t++) {                       // reverse of merging: split a number into two halves
-    const st = Array(n * n).fill(0); st[rand(n * n)] = 2 ** (cells >= 12 ? 6 : cells >= 9 ? 5 : 4);
+    const st = Array(n * n).fill(0); st[rand(n * n)] = 2 ** (cells >= 14 ? 7 : cells >= 12 ? 6 : cells >= 9 ? 5 : 4);
     let count = 1, stuck = false;
     while (count < cells) {
       const cand = []; st.forEach((v, i) => { if (v >= 2 && v % 2 === 0 && gridNbrs(i, n).some(j => !st[j])) cand.push(i); });
@@ -1440,7 +1475,6 @@ function genMerge(level) {
   throw new Error("could not build a merge puzzle");
 }
 function mergeGame(ctx) {
-  let level = ctx.cfg ? ctx.cfg.level : store.get("mergeLevel", "Easy");
   let n, st, init, maxLog, hist, sel, hintPair, moves, hints, over;
   const svg = sv("svg", { class: "board" }), msg = h("div", { class: "msg" });
   ctx.body.append(svg, msg, h("p", { class: "help" }, "Tap a number, then an equal neighbour (or drag onto it) to merge them into their sum. Keep going until only one number is left."));
@@ -1488,7 +1522,7 @@ function mergeGame(ctx) {
     end() {}
   });
   function newGame() {
-    const g = genMerge(level); n = g.n; st = g.st; init = count(); maxLog = Math.log2(Math.max(...st) * 2);
+    const g = genMerge(ctx.level.diff); n = g.n; st = g.st; init = count(); maxLog = Math.log2(Math.max(...st) * 2);
     hist = []; sel = -1; hintPair = null; moves = 0; hints = 3; over = false; msg.textContent = "";
     svg.setAttribute("viewBox", `0 0 ${n} ${n}`); draw(); ctx.startTimer();
   }
@@ -1500,48 +1534,47 @@ function mergeGame(ctx) {
     if (!sol) { msg.textContent = "Dead end — undo a move."; msg.className = "msg bad"; return; }
     hints--; hintPair = sol[0]; sel = -1; draw();
   }
-  ctx.controls.append(levelPicker(MERGE_LV, () => level, l => { level = l; store.set("mergeLevel", l); newGame(); }),
-    btn("↶ Undo", undo), btn("💡 Hint", hint), btn("⟳ New", newGame, "solo"));
-  newGame();
+  ctx.controls.append(btn("↶ Undo", undo), btn("💡 Hint", hint));
+  ctx.onLevel(newGame);
 }
 
 /* ---------- registry ---------- */
 const GAMES = {
   slide: {
     title: "Slide Puzzle", icon: "🔢", desc: "Slide tiles into order.", uses: "mode",
-    run: slideGame, bestKey: () => "slide" + store.get("slideN", 4) + mode, fmtBest: v => v + " moves"
+    run: slideGame
   },
   match: {
     title: "Pairs & Sums of 10", icon: "🔟", desc: "Match equal pairs or pairs making 10.", uses: "mode",
-    run: matchGame, bestKey: () => "match" + mode, fmtBest: v => v + " pts"
+    run: matchGame
   },
   arith: {
     title: "Arithmetic", icon: "🧮", desc: "Add, subtract, multiply, divide — fast.", uses: "numbers",
-    run: quizGame("arith"), bestKey: () => "arith" + store.get("arithLevel", "Easy"), fmtBest: fmt
+    run: quizGame("arith")
   },
   algebra: {
     title: "Algebra", icon: "📐", desc: "Solve for x in linear equations.", uses: "numbers",
-    run: quizGame("algebra"), bestKey: () => "algebra" + store.get("algebraLevel", "Easy"), fmtBest: fmt
+    run: quizGame("algebra")
   },
   merge: {
     title: "Merge Down", icon: "🔵", desc: "Merge equal neighbours until one number remains.", uses: "numbers",
-    run: mergeGame, bestKey: () => "merge" + store.get("mergeLevel", "Easy"), fmtBest: fmt
+    run: mergeGame
   },
   path: {
     title: "Dot Path", icon: "🐍", desc: "Connect the dots in order and fill every cell.", uses: "numbers",
-    run: pathGame, bestKey: () => "path" + store.get("pathLevel", "Easy"), fmtBest: fmt
+    run: pathGame
   },
   word: {
     title: "Word Trail", icon: "🔡", desc: "Swipe letters into words that fill the grid.", uses: "letters",
-    run: wordGame, bestKey: () => "word" + store.get("wordLevel", "Easy"), fmtBest: fmt
+    run: wordGame
   },
   math: {
     title: "Math Crossword", icon: "➕", desc: "Fill the grid so every equation is true.", uses: "numbers",
-    run: mathGame, bestKey: () => "math" + store.get("mathLevel", "Easy"), fmtBest: fmt
+    run: mathGame
   },
   cross: {
     title: "Word Crossword", icon: "🔤", desc: "A fresh crossword every time.", uses: "letters",
-    run: crossGame, bestKey: () => "cross", fmtBest: fmt
+    run: crossGame
   }
 };
 
