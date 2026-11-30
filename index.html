@@ -223,6 +223,8 @@ const LEVEL_COUNT = 1000;
 const DIFFS = ["Easy", "Medium", "Hard", "Super Hard"];
 const EASY_START = 10;          // the first 10 levels of every game are only Easy or Medium
 const hashStr = str => { let x = 2166136261; for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
+// levels 1-10: Easy or Medium only; from 11 on: any of the four, shuffled (fixed per game + level number)
+const levelDiff = (key, n) => DIFFS[Math.floor(seeded(hashStr(key + ":" + n + ":d"))() * (n <= EASY_START ? 2 : DIFFS.length))];
 function seeded(seed) {
   let a = seed >>> 0;
   return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -525,10 +527,7 @@ function startGame(key, mp = null) {
   // ----- levels: 1000 per game, each with a fixed seed and a randomly assigned difficulty
   const unlockKey = "unlock_" + key, curKey = "cur_" + key;
   let levelN = mp ? mp.cfg.levelN : Math.min(store.get(curKey, 1), store.get(unlockKey, 1)), loader = null;
-  const levelInfo = n => {               // levels 1-10: Easy or Medium only; from 11 on: any of the four, shuffled
-    const r = seeded(hashStr(key + ":" + n + ":d"))();
-    return { n, diff: DIFFS[Math.floor(r * (n <= EASY_START ? 2 : DIFFS.length))] };
-  };
+  const levelInfo = n => ({ n, diff: levelDiff(key, n) });
   const lvlTitle = h("b", {}), diffChip = h("span", { class: "diff" });
   const prevB = h("button", { class: "icon sm", "aria-label": "Previous level", onclick: () => goLevel(levelN - 1) }, "◀");
   const nextB = h("button", { class: "icon sm", "aria-label": "Next level", onclick: () => goLevel(levelN + 1) }, "▶");
@@ -641,6 +640,22 @@ function startGame(key, mp = null) {
 /* ======================================================================
    1. NUMBER / LETTER SLIDE
    ====================================================================== */
+const SLIDE_N = { Easy: 3, Medium: 4, Hard: 5, "Super Hard": 6 };
+function genSlide(n) {                          // scramble by random legal moves, so it is always solvable
+  const total = n * n; let tiles;
+  do {
+    tiles = Array.from({ length: total }, (_, i) => (i + 1) % total);
+    let b = total - 1, prev = -1;
+    for (let k = 0; k < n * n * 40; k++) {
+      const r = Math.floor(b / n), c = b % n, opts = [];
+      if (r > 0) opts.push(b - n); if (r < n - 1) opts.push(b + n);
+      if (c > 0) opts.push(b - 1); if (c < n - 1) opts.push(b + 1);
+      const pool = opts.filter(x => x !== prev), nb = pool[rand(pool.length)];
+      tiles[b] = tiles[nb]; tiles[nb] = 0; prev = b; b = nb;
+    }
+  } while (tiles.every((v, i) => i === total - 1 ? v === 0 : v === i + 1));
+  return tiles;
+}
 function slideGame(ctx) {
   const letters = ctx.mode === "letters";
   const label = v => !letters ? String(v) : String.fromCharCode(v <= 26 ? 64 + v : 70 + v);   // A–Z then a, b, c…
@@ -692,19 +707,9 @@ function slideGame(ctx) {
     setTimeout(() => { hintIdx = -1; if (current) draw(); }, 1600);
   }
   function newGame() {
-    n = { Easy: 3, Medium: 4, Hard: 5, "Super Hard": 6 }[ctx.level.diff];
+    n = SLIDE_N[ctx.level.diff];
     solved = false; moves = 0; hist = []; hintIdx = -1;
-    do {
-      tiles = Array.from({ length: total() }, (_, i) => (i + 1) % total());
-      let b = total() - 1, prev = -1;
-      for (let k = 0; k < n * n * 40; k++) {
-        const r = Math.floor(b / n), c = b % n, opts = [];
-        if (r > 0) opts.push(b - n); if (r < n - 1) opts.push(b + n);
-        if (c > 0) opts.push(b - 1); if (c < n - 1) opts.push(b + 1);
-        const pool = opts.filter(x => x !== prev), nb = pool[rand(pool.length)];
-        tiles[b] = tiles[nb]; tiles[nb] = 0; prev = b; b = nb;
-      }
-    } while (isSolved());
+    tiles = genSlide(n);
     draw(); ctx.startTimer();
   }
   ctx.bar({ undo, hint });
@@ -715,6 +720,8 @@ function slideGame(ctx) {
    2. FIND PAIRS & SUMS OF 10  (Number Match)
    ====================================================================== */
 const MATCH_LV = { Easy: { rows: 4, plus: 5, hints: 6 }, Medium: { rows: 5, plus: 4, hints: 5 }, Hard: { rows: 6, plus: 3, hints: 4 }, "Super Hard": { rows: 7, plus: 2, hints: 3 } };
+const MATCH_COLS = 9;
+function genMatch(diff) { return Array.from({ length: MATCH_COLS * MATCH_LV[diff].rows }, () => ({ v: 1 + rand(9), done: false })); }
 function matchGame(ctx) {
   const letters = ctx.mode === "letters";
   const label = v => letters ? String.fromCharCode(64 + v) : String(v);
@@ -789,7 +796,7 @@ function matchGame(ctx) {
   }
   function newGame() {
     const L = MATCH_LV[ctx.level.diff];
-    cells = Array.from({ length: COLS * L.rows }, () => ({ v: 1 + rand(9), done: false })); totalEver = cells.length;
+    cells = genMatch(ctx.level.diff); totalEver = cells.length;
     sel = -1; score = 0; plusLeft = L.plus; hintsLeft = L.hints; hintPair = null; over = false; msg.textContent = ""; phist = [];
     draw(); ctx.startTimer();
   }
@@ -1015,6 +1022,40 @@ const LEVELS = {
   "Super Hard": { ops: ["+", "−", "×", "÷"], max: 99, hide: 11 }
 };
 
+function genMathCross(diff) {
+  const L = LEVELS[diff], key = (r, c) => r + "," + c;
+  // two squares sharing the middle column: 7 equations, 6 corner numbers, 7 middle numbers
+  const defs = [];
+  const rowEq = (r, c0) => defs.push(Array.from({ length: 5 }, (_, i) => [r, c0 + i]));
+  const colEq = c => defs.push(Array.from({ length: 5 }, (_, i) => [i, c]));
+  rowEq(0, 0); rowEq(0, 4); rowEq(4, 0); rowEq(4, 4); colEq(0); colEq(4); colEq(8);
+  for (let tries = 0; tries < 20000; tries++) {
+    const vals = new Map(), ops = new Map();
+    for (const r of [0, 4]) for (const c of [0, 4, 8]) vals.set(key(r, c), 2 + rand(L.max - 1));
+    let ok = true;
+    for (const d of defs) {
+      const x = vals.get(key(...d[0])), z = vals.get(key(...d[4])), opts = [];
+      for (const op of L.ops) for (let y = 1; y <= L.max; y++) if (MOPS[op](x, y) === z) opts.push([op, y]);
+      if (!opts.length) { ok = false; break; }
+      // prefer variety: pick a random operator, then one of its options
+      const byOp = L.ops.filter(o => opts.some(p => p[0] === o)), op = byOp[rand(byOp.length)];
+      const pick = opts.filter(p => p[0] === op)[rand(opts.filter(p => p[0] === op).length)];
+      vals.set(key(...d[2]), pick[1]); ops.set(key(...d[1]), pick[0]);
+    }
+    if (!ok) continue;
+    const map = new Map();
+    defs.forEach(d => d.forEach(([r, c], i) => {
+      const k = key(r, c);
+      if (i === 3) map.set(k, { r, c, kind: "eq", text: "=" });
+      else if (i === 1) map.set(k, { r, c, kind: "op", text: ops.get(k) });
+      else if (!map.has(k)) map.set(k, { r, c, kind: "num", ans: vals.get(k), hidden: false, chip: null });
+    }));
+    const nums = [...map.values()].filter(c => c.kind === "num");
+    shuffle(nums).slice(0, L.hide).forEach(c => c.hidden = true);
+    return { map, defs };
+  }
+  throw new Error("could not build a math crossword");
+}
 function mathGame(ctx) {
   let cellsMap, eqs, chips, sel, locked, bad, hints, over, mhist = [];
   const snapM = () => mhist.push(chips.map(c => c.cell));
@@ -1024,41 +1065,8 @@ function mathGame(ctx) {
   ctx.body.append(board, msg, tray, h("p", { class: "help" }, "Tap an empty box, then tap a number below to place it. Every row and column equation must be true. Tap a placed number to take it back."));
 
   const key = (r, c) => r + "," + c;
-  function generate() {
-    const L = LEVELS[ctx.level.diff];
-    // two squares sharing the middle column: 7 equations, 6 corner numbers, 7 middle numbers
-    const defs = [];
-    const rowEq = (r, c0) => defs.push(Array.from({ length: 5 }, (_, i) => [r, c0 + i]));
-    const colEq = c => defs.push(Array.from({ length: 5 }, (_, i) => [i, c]));
-    rowEq(0, 0); rowEq(0, 4); rowEq(4, 0); rowEq(4, 4); colEq(0); colEq(4); colEq(8);
-    for (let tries = 0; tries < 500; tries++) {
-      const vals = new Map(), ops = new Map();
-      for (const r of [0, 4]) for (const c of [0, 4, 8]) vals.set(key(r, c), 2 + rand(L.max - 1));
-      let ok = true;
-      for (const d of defs) {
-        const x = vals.get(key(...d[0])), z = vals.get(key(...d[4])), opts = [];
-        for (const op of L.ops) for (let y = 1; y <= L.max; y++) if (MOPS[op](x, y) === z) opts.push([op, y]);
-        if (!opts.length) { ok = false; break; }
-        // prefer variety: pick a random operator, then one of its options
-        const byOp = L.ops.filter(o => opts.some(p => p[0] === o)), op = byOp[rand(byOp.length)];
-        const pick = opts.filter(p => p[0] === op)[rand(opts.filter(p => p[0] === op).length)];
-        vals.set(key(...d[2]), pick[1]); ops.set(key(...d[1]), pick[0]);
-      }
-      if (!ok) continue;
-      const map = new Map();
-      defs.forEach(d => d.forEach(([r, c], i) => {
-        const k = key(r, c);
-        if (i === 3) map.set(k, { r, c, kind: "eq", text: "=" });
-        else if (i === 1) map.set(k, { r, c, kind: "op", text: ops.get(k) });
-        else if (!map.has(k)) map.set(k, { r, c, kind: "num", ans: vals.get(k), hidden: false, chip: null });
-      }));
-      const nums = [...map.values()].filter(c => c.kind === "num");
-      shuffle(nums).slice(0, L.hide).forEach(c => c.hidden = true);
-      return { map, defs };
-    }
-  }
   function newGame() {
-    const g = generate(); cellsMap = g.map; eqs = g.defs;
+    const g = genMathCross(ctx.level.diff); cellsMap = g.map; eqs = g.defs;
     chips = shuffle([...cellsMap.values()].filter(c => c.hidden).map(c => ({ v: c.ans, cell: null }))).sort((a, b) => a.v - b.v);
     locked = new Set(); bad = new Set(); hints = 3; over = false; msg.textContent = ""; mhist = [];
     sel = firstEmpty();
@@ -1332,6 +1340,17 @@ function hamiltonPath(n) {                    // random Hamiltonian path via "ba
   }
   return path;
 }
+function genPathPuzzle(diff) {
+  const L = PATH_LV[diff], n = L.n, D = L.dots, sol = hamiltonPath(n);
+  const idxs = [0, sol.length - 1, ...shuffle(Array.from({ length: sol.length - 2 }, (_, i) => i + 1)).slice(0, D - 2)].sort((a, b) => a - b);
+  const dotAt = new Map(), dotCell = {}; idxs.forEach((ix, k) => { dotAt.set(sol[ix], k + 1); dotCell[k + 1] = sol[ix]; });
+  const pos = new Map(sol.map((c, i) => [c, i])), cand = [], wk = (a, b) => a < b ? a + "-" + b : b + "-" + a;
+  for (let c = 0; c < n * n; c++) {            // walls only between cells that are NOT consecutive on the hidden solution
+    if (c % n < n - 1 && Math.abs(pos.get(c) - pos.get(c + 1)) !== 1) cand.push([c, c + 1]);
+    if (c + n < n * n && Math.abs(pos.get(c) - pos.get(c + n)) !== 1) cand.push([c, c + n]);
+  }
+  return { n, D, sol, dotAt, dotCell, walls: new Set(shuffle(cand).slice(0, L.walls).map(([a, b]) => wk(a, b))) };
+}
 function pathGame(ctx) {
   let n = 5, sol, dotAt, dotCell, D, walls, path, hist, hints, over, snapshot;
   const svg = sv("svg", { class: "board" }), msg = h("div", { class: "msg" });
@@ -1388,15 +1407,7 @@ function pathGame(ctx) {
     }
   });
   function newGame() {
-    const L = PATH_LV[ctx.level.diff]; n = L.n; D = L.dots; sol = hamiltonPath(n);
-    const idxs = [0, sol.length - 1, ...shuffle(Array.from({ length: sol.length - 2 }, (_, i) => i + 1)).slice(0, D - 2)].sort((a, b) => a - b);
-    dotAt = new Map(); dotCell = {}; idxs.forEach((ix, k) => { dotAt.set(sol[ix], k + 1); dotCell[k + 1] = sol[ix]; });
-    const pos = new Map(sol.map((c, i) => [c, i])), cand = [];
-    for (let c = 0; c < n * n; c++) {            // walls only between cells that are NOT consecutive on the hidden solution
-      if (c % n < n - 1 && Math.abs(pos.get(c) - pos.get(c + 1)) !== 1) cand.push([c, c + 1]);
-      if (c + n < n * n && Math.abs(pos.get(c) - pos.get(c + n)) !== 1) cand.push([c, c + n]);
-    }
-    walls = new Set(shuffle(cand).slice(0, L.walls).map(([a, b]) => wk(a, b)));
+    const g = genPathPuzzle(ctx.level.diff); n = g.n; D = g.D; sol = g.sol; dotAt = g.dotAt; dotCell = g.dotCell; walls = g.walls;
     path = []; hist = []; hints = 3; over = false; msg.textContent = "";
     svg.setAttribute("viewBox", `0 0 ${n} ${n}`);
     draw(); ctx.startTimer();
