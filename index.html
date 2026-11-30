@@ -138,6 +138,12 @@ h1,h2,p{margin:0}
 .opt.right{background:var(--good-soft);color:var(--good)}
 .opt.wrong{background:var(--bad-soft);color:var(--bad)}
 .opt:disabled{opacity:.4}
+/* 7-9. dot path / word trail / merge down */
+.board{--w:min(92vw,480px,44vh);width:var(--w);height:var(--w);touch-action:none;user-select:none;-webkit-user-select:none;display:block}
+.slots{display:flex;flex-direction:column;gap:5px;align-items:flex-start}
+.slotrow{display:flex;gap:4px}
+.sbox{width:28px;height:28px;border-radius:6px;background:var(--empty);display:grid;place-items:center;font-weight:800;font-size:15px;color:var(--tile-ink)}
+.sbox.f{background:var(--accent-soft);color:#1d3f8f}
 /* ads */
 .adbanner{width:min(100%,320px);height:50px;border-radius:6px;background:repeating-linear-gradient(45deg,var(--board),var(--board) 10px,var(--card) 10px,var(--card) 20px);border:1px dashed var(--tile-edge);display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;color:var(--muted);position:relative}
 .adlabel{font-size:10px;font-weight:700;background:#ffcc33;color:#222;border-radius:3px;padding:1px 4px}
@@ -437,7 +443,7 @@ function showLobby() {
       const g = GAMES[lobbyCfg.game], o = [];
       if (g.uses === "mode") o.push(h("div", { class: "seg" }, ...[["numbers", "123"], ["letters", "ABC"]].map(([k, t]) => h("button", { class: lobbyCfg.mode === k ? "on" : "", onclick: () => { lobbyCfg.mode = k; draw(); } }, t))));
       if (lobbyCfg.game === "slide") o.push(h("div", { class: "seg" }, ...[3, 4, 5].map(sz => h("button", { class: lobbyCfg.n === sz ? "on" : "", onclick: () => { lobbyCfg.n = sz; draw(); } }, sz + "×" + sz))));
-      if (["math", "arith", "algebra"].includes(lobbyCfg.game)) o.push(h("div", { class: "seg" }, ...Object.keys(LEVELS).map(l => h("button", { class: lobbyCfg.level === l ? "on" : "", onclick: () => { lobbyCfg.level = l; draw(); } }, l))));
+      if (["math", "arith", "algebra", "path", "word", "merge"].includes(lobbyCfg.game)) o.push(h("div", { class: "seg" }, ...Object.keys(LEVELS).map(l => h("button", { class: lobbyCfg.level === l ? "on" : "", onclick: () => { lobbyCfg.level = l; draw(); } }, l))));
       opts.replaceChildren(...o);
     };
     draw();
@@ -1165,6 +1171,340 @@ function quizGame(kind) {
   };
 }
 
+/* ======================================================================
+   7, 8, 9. DOT PATH  /  WORD TRAIL  /  MERGE DOWN
+   ====================================================================== */
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}, ...kids) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === "style") e.style.cssText = v; else e.setAttribute(k, v); }
+  for (const c of kids.flat()) if (c != null) e.append(c.nodeType ? c : document.createTextNode(c));
+  return e;
+}
+const gridNbrs = (i, n) => { const r = Math.floor(i / n), c = i % n, o = []; if (r > 0) o.push(i - n); if (r < n - 1) o.push(i + n); if (c > 0) o.push(i - 1); if (c < n - 1) o.push(i + 1); return o; };
+// Pointer helper. getN() gives the live grid size. start(cell) on press, over(cell) each time the
+// finger enters a new cell, end() on release.
+function dragGrid(el, getN, { start, over, end }) {
+  let down = false, lx = 0, ly = 0, last = -1;
+  const cellAt = (x, y) => {
+    const n = getN(), b = el.getBoundingClientRect(), c = Math.floor((x - b.left) / b.width * n), r = Math.floor((y - b.top) / b.height * n);
+    return r < 0 || c < 0 || r >= n || c >= n ? -1 : r * n + c;
+  };
+  el.addEventListener("pointerdown", e => {
+    e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch {}
+    down = true; lx = e.clientX; ly = e.clientY; last = cellAt(lx, ly); start(last);
+  });
+  el.addEventListener("pointermove", e => {
+    if (!down) return;
+    const cs = el.getBoundingClientRect().width / getN(), dx = e.clientX - lx, dy = e.clientY - ly, steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (cs / 4)));
+    for (let k = 1; k <= steps; k++) { const c = cellAt(lx + dx * k / steps, ly + dy * k / steps); if (c !== last) { last = c; if (c >= 0) over(c); } }
+    lx = e.clientX; ly = e.clientY;
+  });
+  const up = () => { if (down) { down = false; end(); } };
+  el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+}
+const levelPicker = (levels, getLevel, setLevel) => {
+  const seg = h("div", { class: "seg solo" });
+  const draw = () => seg.replaceChildren(...Object.keys(levels).map(l => h("button", { class: l === getLevel() ? "on" : "", onclick: () => { setLevel(l); draw(); } }, l)));
+  draw(); return seg;
+};
+
+/* ---------- Dot Path: connect the dots in order, fill every cell ---------- */
+const PATH_LV = { Easy: { n: 5, dots: 5, walls: 5 }, Medium: { n: 6, dots: 7, walls: 10 }, Hard: { n: 7, dots: 9, walls: 16 } };
+function hamiltonPath(n) {                    // random Hamiltonian path via "backbite" moves
+  let path = [];
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) path.push(r % 2 === 0 ? r * n + k : r * n + (n - 1 - k));
+  for (let it = 0; it < n * n * 60; it++) {
+    if (rand(2)) path.reverse();
+    const head = path[path.length - 1], opts = gridNbrs(head, n).filter(x => x !== path[path.length - 2]);
+    const j = path.indexOf(opts[rand(opts.length)]);
+    path = path.slice(0, j + 1).concat(path.slice(j + 1).reverse());
+  }
+  return path;
+}
+function pathGame(ctx) {
+  let level = ctx.cfg ? ctx.cfg.level : store.get("pathLevel", "Easy");
+  let n = 5, sol, dotAt, dotCell, D, walls, path, hist, hints, over, snapshot;
+  const svg = sv("svg", { class: "board" }), msg = h("div", { class: "msg" });
+  ctx.body.append(svg, msg, h("p", { class: "help" }, "Drag from dot 1 through the dots in order and fill every cell. Black bars are walls. Drag backwards to undo."));
+  const wk = (a, b) => a < b ? a + "-" + b : b + "-" + a;
+  const adj = (a, b) => Math.abs(a - b) === n || (Math.abs(a - b) === 1 && Math.floor(a / n) === Math.floor(b / n));
+  const dotsIn = () => path.filter(c => dotAt.has(c)).length;
+  const ctr = c => [c % n + .5, Math.floor(c / n) + .5];
+
+  function draw() {
+    const k = [];
+    k.push(sv("rect", { x: 0, y: 0, width: n, height: n, rx: .12, style: "fill:var(--tile);stroke:var(--tile-edge);stroke-width:.05" }));
+    for (let i = 1; i < n; i++) k.push(sv("line", { x1: i, y1: 0, x2: i, y2: n, style: "stroke:var(--tile-edge);stroke-width:.025" }), sv("line", { x1: 0, y1: i, x2: n, y2: i, style: "stroke:var(--tile-edge);stroke-width:.025" }));
+    if (path.length > 1) k.push(sv("polyline", { points: path.map(c => ctr(c).join(",")).join(" "), style: "fill:none;stroke:var(--accent);stroke-width:.5;stroke-linecap:round;stroke-linejoin:round;opacity:.85" }));
+    else if (path.length === 1) k.push(sv("circle", { cx: ctr(path[0])[0], cy: ctr(path[0])[1], r: .25, style: "fill:var(--accent);opacity:.85" }));
+    for (const w of walls) {
+      const [a, b] = w.split("-").map(Number), bx = b % n, by = Math.floor(b / n);
+      k.push(sv("line", b - a === n ? { x1: bx, y1: by, x2: bx + 1, y2: by, "data-wall": w, style: "stroke:var(--ink);stroke-width:.1;stroke-linecap:round" }
+        : { x1: bx, y1: by, x2: bx, y2: by + 1, "data-wall": w, style: "stroke:var(--ink);stroke-width:.1;stroke-linecap:round" }));
+    }
+    for (const [c, num] of dotAt) {
+      const [x, y] = ctr(c);
+      k.push(sv("circle", { cx: x, cy: y, r: .3, "data-dot": c + ":" + num, style: "fill:var(--ink)" }),
+        sv("text", { x, y, "text-anchor": "middle", "dominant-baseline": "central", style: "font-size:.34px;font-weight:800;fill:var(--bg);pointer-events:none" }, num));
+    }
+    svg.replaceChildren(...k);
+    ctx.stat("fill", "Filled", path.length + "/" + n * n); ctx.stat("dot", "Next dot", Math.min(D, dotsIn() + 1)); ctx.stat("hints", "Hints", hints);
+    ctx.progress(path.length / (n * n));
+  }
+  function stepTo(c) {
+    const head = path[path.length - 1]; if (head == null) return;
+    if (path.length > 1 && c === path[path.length - 2]) { path.pop(); return; }
+    if (path.includes(c) || !adj(head, c) || walls.has(wk(head, c))) return;
+    const d = dotAt.get(c); if (d != null && d !== dotsIn() + 1) return;
+    path.push(c);
+  }
+  function checkWin() {
+    if (over || path.length !== n * n || path[path.length - 1] !== dotCell[D]) return;
+    over = true; const t = ctx.stopTimer(), r = ctx.best(t);
+    ctx.win("Path complete! 🎉", [`Solved in ${fmt(t)}`, r.isNew ? "New best time!" : `Best: ${fmt(r.best)}`], newGame);
+  }
+  dragGrid(svg, () => n, {
+    start(c) {
+      if (over || c < 0) return; snapshot = path.slice();
+      if (!path.length) { if (dotAt.get(c) === 1) path = [c]; }
+      else { const i = path.indexOf(c); if (i >= 0) path = path.slice(0, i + 1); else stepTo(c); }
+      draw(); checkWin();
+    },
+    over(c) { if (over || !path.length) return; stepTo(c); draw(); checkWin(); },
+    end() {
+      if (snapshot && (snapshot.length !== path.length || snapshot.some((v, i) => v !== path[i]))) { hist.push(snapshot); if (hist.length > 200) hist.shift(); }
+      snapshot = null;
+    }
+  });
+  function newGame() {
+    const L = PATH_LV[level]; n = L.n; D = L.dots; sol = hamiltonPath(n);
+    const idxs = [0, sol.length - 1, ...shuffle(Array.from({ length: sol.length - 2 }, (_, i) => i + 1)).slice(0, D - 2)].sort((a, b) => a - b);
+    dotAt = new Map(); dotCell = {}; idxs.forEach((ix, k) => { dotAt.set(sol[ix], k + 1); dotCell[k + 1] = sol[ix]; });
+    const pos = new Map(sol.map((c, i) => [c, i])), cand = [];
+    for (let c = 0; c < n * n; c++) {            // walls only between cells that are NOT consecutive on the hidden solution
+      if (c % n < n - 1 && Math.abs(pos.get(c) - pos.get(c + 1)) !== 1) cand.push([c, c + 1]);
+      if (c + n < n * n && Math.abs(pos.get(c) - pos.get(c + n)) !== 1) cand.push([c, c + n]);
+    }
+    walls = new Set(shuffle(cand).slice(0, L.walls).map(([a, b]) => wk(a, b)));
+    path = []; hist = []; hints = 3; over = false; msg.textContent = "";
+    svg.setAttribute("viewBox", `0 0 ${n} ${n}`);
+    draw(); ctx.startTimer();
+  }
+  const undo = () => { if (over || !hist.length) return; path = hist.pop(); draw(); };
+  const reset = () => { if (over || !path.length) return; hist.push(path.slice()); path = []; draw(); };
+  function hint() {
+    if (over) return;
+    if (hints <= 0) return ctx.reward(`Out of hints! Watch a short video for +${ADS.rewardHints}?`, () => { hints += ADS.rewardHints; draw(); });
+    let l = 0; while (l < path.length && path[l] === sol[l]) l++;
+    hist.push(path.slice()); path = sol.slice(0, Math.min(sol.length, l + 3)); hints--; draw(); checkWin();
+  }
+  ctx.controls.append(levelPicker(PATH_LV, () => level, l => { level = l; store.set("pathLevel", l); newGame(); }),
+    btn("↶ Undo", undo), btn("⟲ Reset", reset), btn("💡 Hint", hint), btn("⟳ New", newGame, "solo"));
+  newGame();
+}
+
+/* ---------- Word Trail: swipe letters into words that use every open cell ---------- */
+const WORD_LV = { Easy: { n: 4, lens: [3, 4, 5] }, Medium: { n: 5, lens: [3, 4, 5, 6] }, Hard: { n: 5, lens: [4, 5, 6, 6] } };
+const EXTRA_WORDS = ("CAT DOG SUN SKY SEA ICE FOX OWL BEE ANT CAR BUS PEN CUP HAT MAP BOX KEY TOY RED TEN ART BAT EGG JAM LEG NET OAK PIE RUG TEA ZOO " +
+  "LAMP DOOR ROAD SHIP FARM CAKE LION BEAR FROG WOLF DUCK MILK RICE SALT SAND LEAF HAND FOOT NOSE").split(" ");
+const WORD_SET = new Set(), WORD_POOL = {};
+for (const w of [...BANK.map(b => b[0]), ...EXTRA_WORDS]) if (w.length >= 3 && w.length <= 6 && !WORD_SET.has(w)) { WORD_SET.add(w); (WORD_POOL[w.length] = WORD_POOL[w.length] || []).push(w); }
+
+function genWordGrid(level) {
+  const { n, lens } = WORD_LV[level];
+  for (let tries = 0; tries < 1500; tries++) {
+    const grid = Array(n * n).fill(null), words = []; let ok = true;
+    for (const L of shuffle(lens.slice())) {
+      const w = WORD_POOL[L][rand(WORD_POOL[L].length)];
+      if (words.some(x => x.word === w)) { ok = false; break; }
+      const free = grid.map((v, i) => v == null ? i : -1).filter(i => i >= 0); let nodes = 0, found = null;
+      const dfs = pth => {
+        if (pth.length === L) return pth; if (++nodes > 4000) return null;
+        for (const x of shuffle(gridNbrs(pth[pth.length - 1], n).filter(x => grid[x] == null && !pth.includes(x)))) { const r = dfs([...pth, x]); if (r) return r; }
+        return null;
+      };
+      for (let t = 0; t < 30 && !found; t++) { nodes = 0; found = dfs([free[rand(free.length)]]); }
+      if (!found) { ok = false; break; }
+      found.forEach((c, i) => grid[c] = w[i]); words.push({ word: w, cells: found });
+    }
+    if (ok) return { n, grid, words };
+  }
+  throw new Error("could not build a word grid");
+}
+function wordGame(ctx) {
+  let level = ctx.cfg ? ctx.cfg.level : store.get("wordLevel", "Easy");
+  let n, grid, solWords, lens, found, sel, hintCells, hints, over, msgT;
+  const svg = sv("svg", { class: "board" }), slotsEl = h("div", { class: "slots" }), msg = h("div", { class: "msg" });
+  ctx.body.append(svg, slotsEl, msg);
+  const locked = () => new Map(found.flatMap((f, i) => f.cells.map(c => [c, i])));
+  const total = () => grid.filter(Boolean).length;
+  const say = (t, bad) => { msg.textContent = t; msg.className = "msg" + (bad ? " bad" : ""); clearTimeout(msgT); if (t) msgT = setTimeout(() => { msg.textContent = ""; }, 1800); };
+
+  function draw() {
+    const lk = locked(), k = [];
+    for (let c = 0; c < n * n; c++) {
+      const x = c % n, y = Math.floor(c / n), open = grid[c] != null;
+      const fill = !open ? "var(--ink);opacity:.22" : lk.has(c) ? (lk.get(c) % 2 ? "var(--good-soft)" : "var(--accent-soft)") : "var(--tile)";
+      k.push(sv("rect", { x: x + .04, y: y + .04, width: .92, height: .92, rx: .12, "data-cell": c, style: `fill:${fill};stroke:${hintCells.has(c) ? "var(--accent)" : "var(--tile-edge)"};stroke-width:${hintCells.has(c) ? .09 : .03}` }));
+    }
+    if (sel.length > 1) k.push(sv("polyline", { points: sel.map(c => `${c % n + .5},${Math.floor(c / n) + .5}`).join(" "), style: "fill:none;stroke:var(--accent);stroke-width:.4;stroke-linecap:round;stroke-linejoin:round;opacity:.45" }));
+    for (const c of sel) k.push(sv("circle", { cx: c % n + .5, cy: Math.floor(c / n) + .5, r: .38, style: "fill:var(--accent);opacity:.3" }));
+    for (let c = 0; c < n * n; c++) if (grid[c] != null)
+      k.push(sv("text", { x: c % n + .5, y: Math.floor(c / n) + .5, "text-anchor": "middle", "dominant-baseline": "central", "data-letter": c, style: "font-size:.5px;font-weight:800;fill:var(--tile-ink);pointer-events:none" }, grid[c]));
+    svg.replaceChildren(...k);
+    // slots
+    const slots = lens.slice().sort((a, b) => a - b).map(L => ({ L, word: null })), free = slots.slice();
+    for (const f of found) { const s = free.find(s => s.L === f.word.length && !s.word); if (s) s.word = f.word; }
+    slotsEl.replaceChildren(...slots.map(s => h("div", { class: "slotrow" }, Array.from({ length: s.L }, (_, i) => h("div", { class: "sbox" + (s.word ? " f" : "") }, s.word ? s.word[i] : "")))));
+    const done = found.reduce((a, f) => a + f.cells.length, 0);
+    ctx.stat("words", "Words", found.length + "/" + lens.length); ctx.stat("hints", "Hints", hints);
+    ctx.progress(done / total());
+  }
+  const playable = c => grid[c] != null && !locked().has(c);
+  dragGrid(svg, () => n, {
+    start(c) { if (over || c < 0 || !playable(c)) return; sel = [c]; hintCells = new Set(); draw(); },
+    over(c) {
+      if (over || !sel.length) return; const last = sel[sel.length - 1];
+      if (sel.length > 1 && c === sel[sel.length - 2]) sel.pop();
+      else if (!sel.includes(c) && playable(c) && gridNbrs(last, n).includes(c)) sel.push(c); else return;
+      draw();
+    },
+    end() {
+      if (over || !sel.length) return;
+      const word = sel.map(c => grid[c]).join(""), openSlots = lens.length - found.length;
+      const slotFree = lens.filter(L => L === word.length).length > found.filter(f => f.word.length === word.length).length;
+      if (sel.length >= 3) {
+        if (!WORD_SET.has(word)) say(`"${word}" is not in the word list`, true);
+        else if (found.some(f => f.word === word)) say("Already used", true);
+        else if (!slotFree || !openSlots) say(`No ${word.length}-letter slot left`, true);
+        else { found.push({ word, cells: sel.slice() }); say(word + " ✓"); }
+      }
+      sel = []; draw();
+      if (found.length === lens.length) {
+        over = true; const t = ctx.stopTimer(), r = ctx.best(t);
+        ctx.win("Grid complete! 🎉", [`Solved in ${fmt(t)}`, r.isNew ? "New best time!" : `Best: ${fmt(r.best)}`], newGame);
+      }
+    }
+  });
+  function newGame() {
+    const g = genWordGrid(level); n = g.n; grid = g.grid; solWords = g.words; lens = WORD_LV[level].lens;
+    found = []; sel = []; hintCells = new Set(); hints = 3; over = false; msg.textContent = "";
+    svg.setAttribute("viewBox", `0 0 ${n} ${n}`); draw(); ctx.startTimer();
+  }
+  const undo = () => { if (over || !found.length) return; found.pop(); draw(); };
+  function hint() {
+    if (over) return;
+    if (hints <= 0) return ctx.reward(`Out of hints! Watch a short video for +${ADS.rewardHints}?`, () => { hints += ADS.rewardHints; draw(); });
+    const lk = locked(), cands = solWords.filter(w => !found.some(f => f.word === w.word) && w.cells.every(c => !lk.has(c)));
+    if (!cands.length) return say("Undo a word — a different split is needed", true);
+    const w = cands[rand(cands.length)]; hints--; hintCells = new Set(w.cells); draw();
+    say(`Hint: a ${w.word.length}-letter word lives in the outlined cells`);
+    setTimeout(() => { hintCells = new Set(); if (current) draw(); }, 3500);
+  }
+  ctx.controls.append(levelPicker(WORD_LV, () => level, l => { level = l; store.set("wordLevel", l); newGame(); }),
+    btn("↶ Undo", undo), btn("💡 Hint", hint), btn("⟳ New", newGame, "solo"));
+  newGame();
+}
+
+/* ---------- Merge Down: merge equal neighbours until one number remains ---------- */
+const MERGE_LV = { Easy: { n: 3, cells: 6 }, Medium: { n: 3, cells: 9 }, Hard: { n: 4, cells: 12 } };
+function mergeMoves(st, n) {
+  const mv = [];
+  for (let i = 0; i < st.length; i++) if (st[i]) for (const j of gridNbrs(i, n)) if (st[j] === st[i]) mv.push([i, j]);   // i merges into j
+  return mv;
+}
+function solveMerge(st, n) {
+  const seen = new Set(); let nodes = 0;
+  const rec = s => {
+    if (s.filter(Boolean).length === 1) return [];
+    const key = s.join(","); if (seen.has(key) || ++nodes > 200000) return null; seen.add(key);
+    for (const [i, j] of mergeMoves(s, n)) { const t = s.slice(); t[j] *= 2; t[i] = 0; const r = rec(t); if (r) return [[i, j], ...r]; }
+    return null;
+  };
+  return rec(st);
+}
+function genMerge(level) {
+  const { n, cells } = MERGE_LV[level];
+  for (let t = 0; t < 2000; t++) {                       // reverse of merging: split a number into two halves
+    const st = Array(n * n).fill(0); st[rand(n * n)] = 2 ** (cells >= 12 ? 6 : cells >= 9 ? 5 : 4);
+    let count = 1, stuck = false;
+    while (count < cells) {
+      const cand = []; st.forEach((v, i) => { if (v >= 2 && v % 2 === 0 && gridNbrs(i, n).some(j => !st[j])) cand.push(i); });
+      if (!cand.length) { stuck = true; break; }
+      const i = cand[rand(cand.length)], empties = gridNbrs(i, n).filter(j => !st[j]), j = empties[rand(empties.length)];
+      st[i] /= 2; st[j] = st[i]; count++;
+    }
+    if (!stuck && solveMerge(st, n)) return { n, st };
+  }
+  throw new Error("could not build a merge puzzle");
+}
+function mergeGame(ctx) {
+  let level = ctx.cfg ? ctx.cfg.level : store.get("mergeLevel", "Easy");
+  let n, st, init, maxLog, hist, sel, hintPair, moves, hints, over;
+  const svg = sv("svg", { class: "board" }), msg = h("div", { class: "msg" });
+  ctx.body.append(svg, msg, h("p", { class: "help" }, "Tap a number, then an equal neighbour (or drag onto it) to merge them into their sum. Keep going until only one number is left."));
+  const count = () => st.filter(Boolean).length;
+  function draw() {
+    const k = [sv("rect", { x: 0, y: 0, width: n, height: n, rx: .12, style: "fill:var(--board)" })];
+    st.forEach((v, i) => {
+      const x = i % n + .5, y = Math.floor(i / n) + .5;
+      k.push(sv("circle", { cx: x, cy: y, r: .46, style: "fill:var(--empty);opacity:.55" }));
+      if (!v) return;
+      const t = Math.log2(v) / maxLog, ring = i === sel || (hintPair && hintPair.includes(i)), role = hintPair ? (hintPair[0] === i ? "from" : hintPair[1] === i ? "to" : "") : "";
+      k.push(sv("circle", { cx: x, cy: y, r: .22 + .22 * Math.min(1, (Math.log2(v) + 1) / (maxLog + 1)), "data-cell": i, "data-val": v, "data-hint": role,
+        style: `fill:color-mix(in srgb, var(--accent) ${Math.round(t * 100)}%, var(--accent-soft));stroke:${ring ? "var(--ink)" : "none"};stroke-width:.07${role === "from" ? ";stroke-dasharray:.12 .1" : ""}` }),
+        sv("text", { x, y, "text-anchor": "middle", "dominant-baseline": "central", style: `font-size:${v >= 100 ? .26 : .32}px;font-weight:800;fill:${t > .45 ? "#fff" : "#1d3f8f"};pointer-events:none` }, v));
+    });
+    if (hintPair) {   // arrow from the number that moves to the one it merges into
+      const [a, b] = hintPair, ax = a % n + .5, ay = Math.floor(a / n) + .5, bx = b % n + .5, by = Math.floor(b / n) + .5, dx = bx - ax, dy = by - ay;
+      k.push(sv("line", { x1: ax + dx * .3, y1: ay + dy * .3, x2: bx - dx * .3, y2: by - dy * .3, style: "stroke:var(--ink);stroke-width:.07;stroke-linecap:round;pointer-events:none" }),
+        sv("path", { d: `M ${bx - dx * .28 + dy * .1} ${by - dy * .28 - dx * .1} L ${bx - dx * .18} ${by - dy * .18} L ${bx - dx * .28 - dy * .1} ${by - dy * .28 + dx * .1}`, style: "fill:none;stroke:var(--ink);stroke-width:.07;stroke-linecap:round;stroke-linejoin:round;pointer-events:none" }));
+    }
+    svg.replaceChildren(...k);
+    ctx.stat("left", "Numbers left", count()); ctx.stat("moves", "Moves", moves); ctx.stat("hints", "Hints", hints);
+    ctx.progress(1 - (count() - 1) / (init - 1));
+  }
+  function tryMerge(i, j) {
+    if (!st[i] || st[i] !== st[j] || !gridNbrs(i, n).includes(j)) return false;
+    hist.push(st.slice()); st[j] *= 2; st[i] = 0; moves++; sel = -1; hintPair = null; after(); return true;
+  }
+  function after() {
+    draw();
+    if (count() === 1) {
+      over = true; const t = ctx.stopTimer(), r = ctx.best(t);
+      ctx.win("Merged! 🎉", [`${moves} moves in ${fmt(t)}`, r.isNew ? "New best time!" : `Best: ${fmt(r.best)}`], newGame);
+    } else if (!mergeMoves(st, n).length) { msg.textContent = "No merges left — undo a move."; msg.className = "msg bad"; }
+    else if (!solveMerge(st, n)) { msg.textContent = "Dead end — this can't be finished. Undo a move."; msg.className = "msg bad"; }
+    else { msg.textContent = ""; msg.className = "msg"; }
+  }
+  dragGrid(svg, () => n, {
+    start(c) {
+      if (over || c < 0 || !st[c]) return;
+      if (sel >= 0 && sel !== c && tryMerge(sel, c)) return;
+      sel = sel === c ? -1 : c; hintPair = null; draw();
+    },
+    over(c) { if (!over && sel >= 0 && c !== sel) tryMerge(sel, c); },
+    end() {}
+  });
+  function newGame() {
+    const g = genMerge(level); n = g.n; st = g.st; init = count(); maxLog = Math.log2(Math.max(...st) * 2);
+    hist = []; sel = -1; hintPair = null; moves = 0; hints = 3; over = false; msg.textContent = "";
+    svg.setAttribute("viewBox", `0 0 ${n} ${n}`); draw(); ctx.startTimer();
+  }
+  const undo = () => { if (over || !hist.length) return; st = hist.pop(); moves++; sel = -1; hintPair = null; msg.textContent = ""; msg.className = "msg"; draw(); after(); };
+  function hint() {
+    if (over) return;
+    if (hints <= 0) return ctx.reward(`Out of hints! Watch a short video for +${ADS.rewardHints}?`, () => { hints += ADS.rewardHints; draw(); });
+    const sol = solveMerge(st, n);
+    if (!sol) { msg.textContent = "Dead end — undo a move."; msg.className = "msg bad"; return; }
+    hints--; hintPair = sol[0]; sel = -1; draw();
+  }
+  ctx.controls.append(levelPicker(MERGE_LV, () => level, l => { level = l; store.set("mergeLevel", l); newGame(); }),
+    btn("↶ Undo", undo), btn("💡 Hint", hint), btn("⟳ New", newGame, "solo"));
+  newGame();
+}
+
 /* ---------- registry ---------- */
 const GAMES = {
   slide: {
@@ -1182,6 +1522,18 @@ const GAMES = {
   algebra: {
     title: "Algebra", icon: "📐", desc: "Solve for x in linear equations.", uses: "numbers",
     run: quizGame("algebra"), bestKey: () => "algebra" + store.get("algebraLevel", "Easy"), fmtBest: fmt
+  },
+  merge: {
+    title: "Merge Down", icon: "🔵", desc: "Merge equal neighbours until one number remains.", uses: "numbers",
+    run: mergeGame, bestKey: () => "merge" + store.get("mergeLevel", "Easy"), fmtBest: fmt
+  },
+  path: {
+    title: "Dot Path", icon: "🐍", desc: "Connect the dots in order and fill every cell.", uses: "numbers",
+    run: pathGame, bestKey: () => "path" + store.get("pathLevel", "Easy"), fmtBest: fmt
+  },
+  word: {
+    title: "Word Trail", icon: "🔡", desc: "Swipe letters into words that fill the grid.", uses: "letters",
+    run: wordGame, bestKey: () => "word" + store.get("wordLevel", "Easy"), fmtBest: fmt
   },
   math: {
     title: "Math Crossword", icon: "➕", desc: "Fill the grid so every equation is true.", uses: "numbers",
