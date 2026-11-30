@@ -653,7 +653,7 @@ function genSlide(n) {                          // scramble by random legal move
       const pool = opts.filter(x => x !== prev), nb = pool[rand(pool.length)];
       tiles[b] = tiles[nb]; tiles[nb] = 0; prev = b; b = nb;
     }
-  } while (tiles.every((v, i) => i === total - 1 ? v === 0 : v === i + 1));
+  } while (tiles.filter((v, i) => v && v !== i + 1).length < Math.ceil(total * 0.6));   // not already (nearly) solved
   return tiles;
 }
 function slideGame(ctx) {
@@ -721,7 +721,20 @@ function slideGame(ctx) {
    ====================================================================== */
 const MATCH_LV = { Easy: { rows: 4, plus: 5, hints: 6 }, Medium: { rows: 5, plus: 4, hints: 5 }, Hard: { rows: 6, plus: 3, hints: 4 }, "Super Hard": { rows: 7, plus: 2, hints: 3 } };
 const MATCH_COLS = 9;
-function genMatch(diff) { return Array.from({ length: MATCH_COLS * MATCH_LV[diff].rows }, () => ({ v: 1 + rand(9), done: false })); }
+// Numbers that can be cleared together: 1/9, 2/8, 3/7, 4/6 and 5 (any two in the same group match).
+// A purely random board is usually impossible to clear, so build it from matching pairs dropped at random
+// spots (nested inside one another). Removing neighbouring pairs from the inside out always clears it.
+// When the cell count is odd, one extra number is left over that the "＋" button pairs up.
+const MATCH_GROUPS = [[1, 9], [2, 8], [3, 7], [4, 6], [5]];
+function genMatch(diff) {
+  const total = MATCH_COLS * MATCH_LV[diff].rows, seq = [];
+  for (let k = 0; k < Math.floor(total / 2); k++) {
+    const g = MATCH_GROUPS[rand(MATCH_GROUPS.length)];
+    seq.splice(rand(seq.length + 1), 0, g[rand(g.length)], g[rand(g.length)]);
+  }
+  if (total % 2) seq.splice(rand(seq.length + 1), 0, 1 + rand(9));
+  return seq.map(v => ({ v, done: false }));
+}
 function matchGame(ctx) {
   const letters = ctx.mode === "letters";
   const label = v => letters ? String.fromCharCode(64 + v) : String(v);
@@ -746,6 +759,7 @@ function matchGame(ctx) {
   const ok = (i, j) => { const a = cells[i].v, b = cells[j].v; return !cells[i].done && !cells[j].done && (a === b || a + b === 10) && connected(i, j); };
   const findPair = () => {
     const act = cells.map((c, i) => c.done ? -1 : i).filter(i => i >= 0);
+    for (let a = 0; a + 1 < act.length; a++) if (ok(act[a], act[a + 1])) return [act[a], act[a + 1]];   // neighbours first: always safe
     for (let a = 0; a < act.length; a++) for (let b = a + 1; b < act.length; b++) if (ok(act[a], act[b])) return [act[a], act[b]];
     return null;
   };
@@ -830,7 +844,7 @@ const BANK = [
 function generateCrossword(target) {
   const G = 17;
   let best = null;
-  for (let attempt = 0; attempt < 80; attempt++) {
+  for (let attempt = 0; attempt < 400; attempt++) {
     const words = shuffle(BANK.slice());
     const grid = Array.from({ length: G }, () => Array(G).fill(null));
     const placed = [];
@@ -876,8 +890,11 @@ function generateCrossword(target) {
     }
     const score = placed.length * 100 - (Math.max(...placed.map(p => p.r + (p.dir === "D" ? p.word.length : 1))) - Math.min(...placed.map(p => p.r)))
       - (Math.max(...placed.map(p => p.c + (p.dir === "A" ? p.word.length : 1))) - Math.min(...placed.map(p => p.c)));
-    if (!best || score > best.score) best = { placed, score };
-    if (placed.length >= target) break;
+    const dimR = Math.max(...placed.map(p => p.r + (p.dir === "D" ? p.word.length : 1))) - Math.min(...placed.map(p => p.r));
+    const dimC = Math.max(...placed.map(p => p.c + (p.dir === "A" ? p.word.length : 1))) - Math.min(...placed.map(p => p.c));
+    const fits = placed.length >= target && Math.max(dimR, dimC) <= 12;
+    if (!best || (fits && !best.fits) || (fits === best.fits && score > best.score)) best = { placed, score, fits };
+    if (fits) break;
   }
   return best.placed;
 }
@@ -1181,13 +1198,13 @@ function arithQ(level) {
     const form = rand(5); a = 2 + rand(12); b = 2 + rand(12); c = 2 + rand(20);
     if (form === 0) { ans = a + b * c; text = `${a} + ${b} × ${c}`; }
     else if (form === 1) { ans = (a + c) * b; text = `(${a} + ${c}) × ${b}`; }
-    else if (form === 2) { ans = a * b - c; text = `${a} × ${b} − ${c}`; }
+    else if (form === 2) { c = 1 + rand(Math.min(21, a * b - 1)); ans = a * b - c; text = `${a} × ${b} − ${c}`; }
     else if (form === 3) { const d = 2 + rand(9); ans = b * c + a; text = `${b * d} ÷ ${d} × ${c} + ${a}`; }
     else { a = 11 + rand(30); b = 3 + rand(9); ans = a * b; text = `${a} × ${b}`; }
   } else {                                         // Super Hard: multi-step, bigger numbers
     const form = rand(4);
     if (form === 0) { a = 12 + rand(40); b = 3 + rand(9); c = 12 + rand(40); d = 3 + rand(9); ans = a * b + c * d; text = `${a} × ${b} + ${c} × ${d}`; }
-    else if (form === 1) { b = 3 + rand(9); c = 2 + rand(9); a = b * (2 + rand(12)); d = 10 + rand(60); ans = a / b * c - d; text = `${a} ÷ ${b} × ${c} − ${d}`; }
+    else if (form === 1) { b = 3 + rand(9); c = 2 + rand(9); a = b * (2 + rand(12)); d = 1 + rand(Math.min(70, a / b * c - 1)); ans = a / b * c - d; text = `${a} ÷ ${b} × ${c} − ${d}`; }
     else if (form === 2) { a = 101 + rand(400); b = 3 + rand(7); c = 10 + rand(90); ans = a * b + c; text = `${a} × ${b} + ${c}`; }
     else { a = 11 + rand(15); b = 2 + rand(9); ans = a * a - b; text = `${a} × ${a} − ${b}`; }
   }
@@ -1283,7 +1300,10 @@ function quizGame(kind) {
       hints--; wrongs.forEach(k => off.add(k)); render();
     }
     function newGame() {
-      qs = Array.from({ length: N }, () => { const q = gen(ctx.level.diff); q.opts = makeOptions(q.ans); return q; });
+      qs = []; const seen = new Set();
+      for (let tries = 0; qs.length < N && tries < 400; tries++) {        // no repeated question within a level
+        const q = gen(ctx.level.diff); if (seen.has(q.text)) continue; seen.add(q.text); q.opts = makeOptions(q.ans); qs.push(q);
+      }
       qi = 0; mistakes = 0; hints = 3; locked = false; off = new Set(); state = []; msg.textContent = ""; msg.className = "msg";
       render(); ctx.startTimer();
     }
