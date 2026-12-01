@@ -165,6 +165,7 @@ h1,h2,p{margin:0}
 .slotrow{display:flex;gap:4px}
 .sbox{width:28px;height:28px;border-radius:6px;background:var(--empty);display:grid;place-items:center;font-weight:800;font-size:15px;color:var(--tile-ink)}
 .sbox.f{background:var(--accent-soft);color:#1d3f8f}
+.sbox.hint{background:var(--tile);color:var(--accent);outline:2px dashed var(--accent);outline-offset:-2px}
 /* ads */
 .adbanner{width:min(100%,320px);height:50px;border-radius:6px;background:repeating-linear-gradient(45deg,var(--board),var(--board) 10px,var(--card) 10px,var(--card) 20px);border:1px dashed var(--tile-edge);display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;color:var(--muted);position:relative}
 .adlabel{font-size:10px;font-weight:700;background:#ffcc33;color:#222;border-radius:3px;padding:1px 4px}
@@ -1508,7 +1509,7 @@ function genWordGrid(level) {
   throw new Error("could not build a word grid");
 }
 function wordGame(ctx) {
-  let n, grid, solWords, lens, found, sel, hintCells, hints, over, msgT;
+  let n, grid, solWords, lens, found, sel, hintWord, hints, over, msgT;
   const svg = sv("svg", { class: "board" }), slotsEl = h("div", { class: "slots" }), msg = h("div", { class: "msg" });
   ctx.body.append(svg, slotsEl, msg);
   const locked = () => new Map(found.flatMap((f, i) => f.cells.map(c => [c, i])));
@@ -1517,20 +1518,27 @@ function wordGame(ctx) {
 
   function draw() {
     const lk = locked(), k = [];
+    // the hinted word stays shown until it has been found (or another word takes its cells)
+    if (hintWord && (found.some(f => f.word === hintWord.word) || hintWord.cells.some(c => lk.has(c)))) hintWord = null;
+    const hintCells = new Set(hintWord ? hintWord.cells : []);
     for (let c = 0; c < n * n; c++) {
       const x = c % n, y = Math.floor(c / n), open = grid[c] != null;
-      const fill = !open ? "var(--ink);opacity:.22" : lk.has(c) ? (lk.get(c) % 2 ? "var(--good-soft)" : "var(--accent-soft)") : "var(--tile)";
+      const fill = !open ? "var(--ink);opacity:.22" : lk.has(c) ? (lk.get(c) % 2 ? "var(--good-soft)" : "var(--accent-soft)") : hintCells.has(c) ? "color-mix(in srgb, var(--accent) 24%, var(--tile))" : "var(--tile)";
       k.push(sv("rect", { x: x + .04, y: y + .04, width: .92, height: .92, rx: .12, "data-cell": c, style: `fill:${fill};stroke:${hintCells.has(c) ? "var(--accent)" : "var(--tile-edge)"};stroke-width:${hintCells.has(c) ? .09 : .03}` }));
     }
     if (sel.length > 1) k.push(sv("polyline", { points: sel.map(c => `${c % n + .5},${Math.floor(c / n) + .5}`).join(" "), style: "fill:none;stroke:var(--accent);stroke-width:.4;stroke-linecap:round;stroke-linejoin:round;opacity:.45" }));
     for (const c of sel) k.push(sv("circle", { cx: c % n + .5, cy: Math.floor(c / n) + .5, r: .38, style: "fill:var(--accent);opacity:.3" }));
     for (let c = 0; c < n * n; c++) if (grid[c] != null)
       k.push(sv("text", { x: c % n + .5, y: Math.floor(c / n) + .5, "text-anchor": "middle", "dominant-baseline": "central", "data-letter": c, style: "font-size:.5px;font-weight:800;fill:var(--tile-ink);pointer-events:none" }, grid[c]));
+    if (hintWord) hintWord.cells.forEach((c, i) =>       // small 1, 2, 3… show which way to swipe
+      k.push(sv("text", { x: c % n + .17, y: Math.floor(c / n) + .2, "text-anchor": "middle", "dominant-baseline": "central", style: "font-size:.2px;font-weight:800;fill:var(--accent);pointer-events:none" }, i + 1)));
     svg.replaceChildren(...k);
     // slots
     const slots = lens.slice().sort((a, b) => a - b).map(L => ({ L, word: null })), free = slots.slice();
     for (const f of found) { const s = free.find(s => s.L === f.word.length && !s.word); if (s) s.word = f.word; }
-    slotsEl.replaceChildren(...slots.map(s => h("div", { class: "slotrow" }, Array.from({ length: s.L }, (_, i) => h("div", { class: "sbox" + (s.word ? " f" : "") }, s.word ? s.word[i] : "")))));
+    const hs = hintWord && slots.find(s => s.L === hintWord.word.length && !s.word); if (hs) hs.hint = hintWord.word;   // hinted word shown in its slot
+    slotsEl.replaceChildren(...slots.map(s => h("div", { class: "slotrow" }, Array.from({ length: s.L }, (_, i) =>
+      h("div", { class: "sbox" + (s.word ? " f" : s.hint ? " hint" : "") }, s.word ? s.word[i] : s.hint ? s.hint[i] : "")))));
     const done = found.reduce((a, f) => a + f.cells.length, 0);
     ctx.canUndo(found.length > 0 && !over);
     ctx.stat("words", "Words", found.length + "/" + lens.length); ctx.stat("hints", "Hints", hints);
@@ -1538,7 +1546,7 @@ function wordGame(ctx) {
   }
   const playable = c => grid[c] != null && !locked().has(c);
   dragGrid(svg, () => n, {
-    start(c) { if (over || c < 0 || !playable(c)) return; sel = [c]; hintCells = new Set(); draw(); },
+    start(c) { if (over || c < 0 || !playable(c)) return; sel = [c]; draw(); },
     over(c) {
       if (over || !sel.length) return; const last = sel[sel.length - 1];
       if (sel.length > 1 && c === sel[sel.length - 2]) sel.pop();
@@ -1564,18 +1572,21 @@ function wordGame(ctx) {
   });
   function newGame() {
     const g = genWordGrid(ctx.level.diff); n = g.n; grid = g.grid; solWords = g.words; lens = WORD_LV[ctx.level.diff].lens;
-    found = []; sel = []; hintCells = new Set(); hints = 3; over = false; msg.textContent = "";
+    found = []; sel = []; hintWord = null; hints = 3; over = false; msg.textContent = "";
     svg.setAttribute("viewBox", `0 0 ${n} ${n}`); draw(); ctx.startTimer();
   }
   const undo = () => { if (over || !found.length) return; found.pop(); draw(); };
   function hint() {
     if (over) return;
+    const lk = locked();
+    if (hintWord && !found.some(f => f.word === hintWord.word) && hintWord.cells.every(c => !lk.has(c))) {   // a hint is already showing: no extra cost
+      draw(); return say("Swipe the highlighted letters: " + hintWord.word);
+    }
     if (hints <= 0) return ctx.reward(`Out of hints! Watch a short video for +${ADS.rewardHints}?`, () => { hints += ADS.rewardHints; draw(); });
-    const lk = locked(), cands = solWords.filter(w => !found.some(f => f.word === w.word) && w.cells.every(c => !lk.has(c)));
+    const cands = solWords.filter(w => !found.some(f => f.word === w.word) && w.cells.every(c => !lk.has(c)));
     if (!cands.length) return say("Undo a word — a different split is needed", true);
-    const w = cands[rand(cands.length)]; hints--; hintCells = new Set(w.cells); draw();
-    say(`Hint: a ${w.word.length}-letter word lives in the outlined cells`);
-    setTimeout(() => { hintCells = new Set(); if (current) draw(); }, 3500);
+    hintWord = cands[rand(cands.length)]; hints--; draw();
+    say("Hint: find " + hintWord.word + " — follow the highlighted letters");
   }
   ctx.bar({ undo, hint });
   ctx.onLevel(newGame);
