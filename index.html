@@ -108,21 +108,26 @@ h1,h2,p{margin:0}
 .badge em{position:absolute;top:-6px;right:-6px;background:var(--accent);color:#fff;font-style:normal;font-size:12px;font-weight:700;min-width:20px;height:20px;border-radius:10px;display:grid;place-items:center}
 
 /* 3. crossword */
-.cw{--W:min(94vw,520px,calc(36vh*var(--ar,1)));width:var(--W);display:grid;grid-template-columns:repeat(var(--cols),1fr);--cell:calc(var(--W)/var(--cols));gap:2px}
+.cw{--W:min(94vw,520px,calc(44vh*var(--ar,1)));width:var(--W);display:grid;grid-template-columns:repeat(var(--cols),1fr);--cell:calc(var(--W)/var(--cols));gap:2px}
 .cwc{position:relative;aspect-ratio:1;background:var(--tile);color:var(--tile-ink);border-radius:6px;box-shadow:0 2px 0 var(--tile-edge);display:grid;place-items:center;font-weight:800;font-size:calc(var(--cell)*.55);text-transform:uppercase;user-select:none;cursor:pointer}
 .cwc.void{background:transparent;box-shadow:none;cursor:default}
 .cwc.inword{background:var(--accent-soft);color:#1d3f8f}
 .cwc.cur{background:var(--accent);color:#fff}
 .cwc.bad{background:var(--bad-soft);color:var(--bad)}
+.cwc.blank{color:var(--accent)}
+.cwc.given{color:var(--tile-ink)}
+.cwc.blank.inword{color:var(--accent)}
+.cwc.cur.blank{color:#fff}
+.ltray{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;width:min(96vw,520px)}
+.lk{position:relative;min-width:38px;height:40px;padding:0 8px;border:0;background:var(--tile);color:var(--tile-ink);box-shadow:0 2px 0 var(--tile-edge);border-radius:8px;font-weight:800;font-size:19px}
+.lk em{position:absolute;right:3px;bottom:1px;font-style:normal;font-size:10px;font-weight:700;color:var(--muted)}
+.lk:disabled{opacity:.28;box-shadow:none}
+.lk.del{font-size:18px;background:var(--board)}
 .cwc .n{position:absolute;top:1px;left:3px;font-size:calc(var(--cell)*.26);font-weight:600;opacity:.65}
 .cluebar{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;width:min(94vw,520px);text-align:center;font-weight:600;display:flex;align-items:center;gap:8px}
 .cluebar .ct{flex:1;font-size:14px}
 .cluebar .nav{flex:none;border:0;background:var(--accent-soft);color:var(--tile-ink);border-radius:8px;width:36px;height:36px;font-size:14px}
 .cluebar small{color:var(--accent);margin-right:6px}
-.kb{display:flex;flex-direction:column;gap:6px;align-items:center;width:min(96vw,520px)}
-.kb div{display:flex;gap:5px;justify-content:center;width:100%}
-.kb button{flex:1;max-width:46px;height:40px;border:0;background:var(--tile);color:var(--tile-ink);box-shadow:0 2px 0 var(--tile-edge);border-radius:8px;font-weight:700;font-size:16px;padding:0}
-.kb button.wide{max-width:70px}
 .clues{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:min(94vw,520px);font-size:14px}
 .clues h3{margin:0 0 4px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .clues button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:4px 6px;border-radius:6px;line-height:1.3}
@@ -899,19 +904,40 @@ function generateCrossword(target) {
   return best.placed;
 }
 
+// Which cells start filled in. Share of pre-filled cells shrinks with difficulty; every word keeps at
+// least one given letter and at least one blank, so there is always something to solve and a way in.
+const CROSS_GIVEN = { Easy: .55, Medium: .45, Hard: .35, "Super Hard": .25 };
+function pickGiven(entryKeys, allKeys, diff) {
+  const given = new Set(shuffle(allKeys.slice()).slice(0, Math.round(allKeys.length * CROSS_GIVEN[diff])));
+  for (let pass = 0; pass < 12; pass++) {
+    let changed = false;
+    for (const ks of entryKeys) {
+      const g = ks.filter(k => given.has(k)).length;
+      if (g === ks.length) { given.delete(ks[rand(ks.length)]); changed = true; }
+      else if (g === 0) { given.add(ks[rand(ks.length)]); changed = true; }
+    }
+    if (!changed) break;
+  }
+  return given;
+}
 function crossGame(ctx) {
-  let entries, cells, user, sel, dir, bad, hints, over, minR, minC, rows, cols, chist = [];
+  let entries, cells, given, locked, user, sel, dir, bad, hints, over, minR, minC, rows, cols, chist = [], need = {};
   const snapC = () => { chist.push([new Map(user), sel, dir]); if (chist.length > 200) chist.shift(); };
   const board = h("div", { class: "cw" });
   const cluebar = h("div", { class: "cluebar" });
-  const kb = h("div", { class: "kb" });
+  const tray = h("div", { class: "ltray" });
   const msg = h("div", { class: "msg" });
-  ctx.body.append(board, cluebar, kb, msg);
+  ctx.body.append(board, cluebar, tray, msg);
 
   const key = (r, c) => r + "," + c;
   const entryCells = e => Array.from({ length: e.word.length }, (_, i) => [e.r + (e.dir === "D" ? i : 0), e.c + (e.dir === "A" ? i : 0)]);
+  const entryKeys = e => entryCells(e).map(([r, c]) => key(r, c));
   const curEntry = () => { const cell = cells.get(sel); return cell && cell[dir] != null ? entries[cell[dir]] : null; };
-  const entrySolved = e => entryCells(e).every(([r, c]) => user.get(key(r, c)) === cells.get(key(r, c)).ch);
+  const valueAt = k => given.has(k) ? cells.get(k).ch : user.get(k) || "";
+  const entrySolved = e => entryKeys(e).every(k => valueAt(k) === cells.get(k).ch);
+  const blanks = () => [...cells.keys()].filter(k => !given.has(k));
+  const remaining = L => (need[L] || 0) - [...user.values()].filter(v => v === L).length;   // copies of L still in the tray
+  const firstEmpty = ks => (ks || blanks()).find(k => !locked.has(k) && !user.get(k));
 
   function build() {
     entries = generateCrossword({ Easy: 6, Medium: 8, Hard: 10, "Super Hard": 12 }[ctx.level.diff]);
@@ -919,8 +945,7 @@ function crossGame(ctx) {
     const maxR = Math.max(...entries.map(e => e.r + (e.dir === "D" ? e.word.length - 1 : 0)));
     const maxC = Math.max(...entries.map(e => e.c + (e.dir === "A" ? e.word.length - 1 : 0)));
     rows = maxR - minR + 1; cols = maxC - minC + 1;
-    // numbering
-    entries.sort((a, b) => a.r - b.r || a.c - b.c || (a.dir < b.dir ? -1 : 1));
+    entries.sort((a, b) => a.r - b.r || a.c - b.c || (a.dir < b.dir ? -1 : 1));      // numbering
     cells = new Map(); let num = 0, lastKey = "";
     entries.forEach((e, idx) => {
       const k = key(e.r, e.c);
@@ -933,38 +958,46 @@ function crossGame(ctx) {
         if (i === 0) cells.get(kk).num = num;
       });
     });
-    user = new Map(); bad = new Set(); hints = 3; over = false; msg.textContent = ""; chist = [];
-    const e0 = entries[0]; sel = key(e0.r, e0.c); dir = e0.dir;
+    given = pickGiven(entries.map(entryKeys), [...cells.keys()], ctx.level.diff); locked = new Set(given);
+    need = {}; blanks().forEach(k => { const L = cells.get(k).ch; need[L] = (need[L] || 0) + 1; });
+    user = new Map(); bad = new Set(); hints = 3; over = false; msg.textContent = ""; msg.className = "msg"; chist = [];
+    const e0 = entries.find(e => entryKeys(e).some(k => !given.has(k))) || entries[0];
+    sel = firstEmpty(entryKeys(e0)) || key(e0.r, e0.c); dir = e0.dir;
     draw(); ctx.startTimer();
   }
 
   function draw() {
-    board.style.setProperty("--cols", cols);
-    const ce = curEntry(), inWord = new Set(ce ? entryCells(ce).map(([r, c]) => key(r, c)) : []);
-    const out = [];
+    board.style.setProperty("--cols", cols); board.style.setProperty("--ar", cols / rows);
+    const ce = curEntry(), inWord = new Set(ce ? entryKeys(ce) : []), out = [];
     for (let r = minR; r < minR + rows; r++) for (let c = minC; c < minC + cols; c++) {
       const k = key(r, c), cell = cells.get(k);
       if (!cell) { out.push(h("div", { class: "cwc void" })); continue; }
-      const val = user.get(k) || "";
       out.push(h("div", {
-        class: "cwc" + (inWord.has(k) ? " inword" : "") + (k === sel ? " cur" : "") + (bad.has(k) ? " bad" : ""),
-        onclick: () => clickCell(k)
-      }, cell.num ? h("span", { class: "n" }, cell.num) : null, val));
+        class: "cwc" + (given.has(k) ? " given" : " blank") + (inWord.has(k) ? " inword" : "") + (k === sel ? " cur" : "") + (bad.has(k) ? " bad" : ""),
+        "data-k": k, onclick: () => clickCell(k)
+      }, cell.num ? h("span", { class: "n" }, cell.num) : null, valueAt(k)));
     }
     board.replaceChildren(...out);
-    board.style.setProperty("--ar", cols / rows);
     cluebar.replaceChildren(h("button", { class: "nav", "aria-label": "Previous clue", onclick: () => gotoClue(-1) }, "◀"),
       h("span", { class: "ct" }, ce ? [h("small", {}, ce.num + (ce.dir === "A" ? " ACROSS" : " DOWN")), ce.clue + ` (${ce.word.length})`] : "Tap a cell"),
       h("button", { class: "nav", "aria-label": "Next clue", onclick: () => gotoClue(1) }, "▶"));
-    ctx.progress([...cells.keys()].filter(k => user.get(k) === cells.get(k).ch).length / cells.size);
+    // tray: only the letters that are still needed, with how many copies are left
+    const letters = Object.keys(need).sort();
+    tray.replaceChildren(...letters.map(L => {
+      const left = remaining(L), b = h("button", { class: "lk", "data-l": L, onclick: () => place(L) }, L, h("em", {}, left));
+      b.disabled = left <= 0; return b;
+    }), h("button", { class: "lk del", "aria-label": "Delete letter", onclick: erase }, "⌫"));
+    const bl = blanks();
+    ctx.progress(bl.filter(k => user.get(k) === cells.get(k).ch).length / bl.length);
     ctx.canUndo(chist.length > 0 && !over);
     ctx.stat("solved", "Words", entries.filter(entrySolved).length + "/" + entries.length);
+    ctx.stat("left", "Letters left", bl.filter(k => !user.get(k)).length);
     ctx.stat("hints", "Hints", hints);
   }
 
   function gotoClue(d) {
     const ce = curEntry(), i = ce ? entries.indexOf(ce) : -1, e = entries[(i + d + entries.length) % entries.length];
-    sel = key(e.r, e.c); dir = e.dir; draw();
+    sel = firstEmpty(entryKeys(e)) || key(e.r, e.c); dir = e.dir; draw();
   }
   function clickCell(k) {
     const cell = cells.get(k);
@@ -972,25 +1005,34 @@ function crossGame(ctx) {
     else { sel = k; if (cell[dir] == null) dir = dir === "A" ? "D" : "A"; }
     draw();
   }
-  const step = (k, d) => { const [r, c] = k.split(",").map(Number); const nk = key(r + (dir === "D" ? d : 0), c + (dir === "A" ? d : 0)); const nc = cells.get(nk); return nc && nc[dir] != null && nc[dir] === cells.get(k)[dir] ? nk : null; };
-
-  function typeLetter(L) {
-    if (over) return;
-    snapC(); bad.clear(); user.set(sel, L);
-    const nx = step(sel, 1); if (nx) sel = nx;
-    draw(); checkWin();
+  // next empty blank in the current word after k (wrapping), so typing flows through the word
+  function advance(k) {
+    const ce = curEntry(); if (!ce) return;
+    const ks = entryKeys(ce), i = ks.indexOf(k), order = [...ks.slice(i + 1), ...ks.slice(0, i)];
+    const nx = order.find(x => !locked.has(x) && !user.get(x)); if (nx) sel = nx;
   }
-  function backspace() {
-    if (over) return;
-    snapC(); bad.clear();
-    if (user.get(sel)) user.delete(sel);
-    else { const pv = step(sel, -1); if (pv) { sel = pv; user.delete(pv); } }
-    draw();
+  function place(L) {
+    if (over || remaining(L) <= 0) return;
+    let k = sel;
+    if (locked.has(k)) {                       // a given cell is selected: drop the letter into the word's next free blank
+      const ce = curEntry(); k = (ce && firstEmpty(entryKeys(ce))) || firstEmpty();
+      if (!k) return; sel = k;
+    }
+    snapC(); bad.clear(); msg.textContent = ""; msg.className = "msg"; user.set(k, L); advance(k);
+    draw(); afterFill();
   }
-  function checkWin() {
-    if (![...cells.keys()].every(k => user.get(k) === cells.get(k).ch)) return;
-    over = true; const t = ctx.stopTimer(), r = ctx.best(t);
-    ctx.win("Crossword complete! 🎉", [`Solved in ${fmt(t)} using ${3 - hints} hint(s)`, r.isNew ? "New best time!" : `Best: ${fmt(r.best)}`], build);
+  function erase() {
+    if (over || locked.has(sel) || !user.get(sel)) return;
+    snapC(); bad.clear(); user.delete(sel); draw();
+  }
+  function afterFill() {
+    const bl = blanks(); if (bl.some(k => !user.get(k))) return;
+    const wrong = bl.filter(k => user.get(k) !== cells.get(k).ch);
+    if (!wrong.length) {
+      over = true; const t = ctx.stopTimer(), r = ctx.best(t);
+      return ctx.win("Crossword complete! 🎉", [`Solved in ${fmt(t)} using ${3 - hints} hint(s)`, r.isNew ? "New best time!" : `Best: ${fmt(r.best)}`], build);
+    }
+    bad = new Set(wrong); msg.textContent = `${wrong.length} letter(s) are wrong — shown in red. Tap one to replace it.`; msg.className = "msg bad"; draw();
   }
   function check() {
     bad = new Set([...user].filter(([k, v]) => v !== cells.get(k).ch).map(([k]) => k));
@@ -1000,30 +1042,23 @@ function crossGame(ctx) {
   function hint() {
     if (over) return;
     if (hints <= 0) return ctx.reward(`Out of hints! Watch a short video for +${ADS.rewardHints}?`, () => { hints += ADS.rewardHints; draw(); });
-    if (user.get(sel) === cells.get(sel).ch) return;
-    snapC(); hints--; bad.clear(); user.set(sel, cells.get(sel).ch);
-    const nx = step(sel, 1); if (nx) sel = nx;
-    draw(); checkWin();
+    const wrongOrEmpty = k => !locked.has(k) && user.get(k) !== cells.get(k).ch, ce = curEntry();
+    const target = (wrongOrEmpty(sel) && sel) || (ce && entryKeys(ce).find(wrongOrEmpty)) || blanks().find(wrongOrEmpty);
+    if (!target) return;
+    const L = cells.get(target).ch;
+    if (user.get(target) !== L && remaining(L) <= 0) {            // that letter was used in a wrong place: take it back
+      const mis = [...user].find(([k, v]) => v === L && !locked.has(k) && cells.get(k).ch !== L); if (mis) user.delete(mis[0]);
+    }
+    hints--; bad.clear(); msg.textContent = ""; user.set(target, L); locked.add(target); chist = []; sel = target; advance(target);
+    draw(); afterFill();
   }
   const onKey = e => {
     if (ctx.modalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (/^[a-zA-Z]$/.test(e.key)) { typeLetter(e.key.toUpperCase()); e.preventDefault(); }
-    else if (e.key === "Backspace") { backspace(); e.preventDefault(); }
-    else if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "ArrowUp") {
-      const [r, c] = sel.split(",").map(Number);
-      const dr = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0, dc = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-      const nk = key(r + dr, c + dc);
-      if (cells.has(nk)) { sel = nk; if (cells.get(nk)[dir] == null) dir = dir === "A" ? "D" : "A"; draw(); e.preventDefault(); }
-    }
+    if (/^[a-zA-Z]$/.test(e.key)) { place(e.key.toUpperCase()); e.preventDefault(); }
+    else if (e.key === "Backspace") { erase(); e.preventDefault(); }
   };
   document.addEventListener("keydown", onKey); ctx.onStop(() => document.removeEventListener("keydown", onKey));
-
-  ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"].forEach((row, i) => {
-    const r = h("div", {}, [...row].map(L => h("button", { onclick: () => typeLetter(L) }, L)));
-    if (i === 2) r.append(h("button", { class: "wide", "aria-label": "Delete", onclick: backspace }, "⌫"));
-    kb.append(r);
-  });
-  function undo() { if (over || !chist.length) return; [user, sel, dir] = chist.pop(); bad.clear(); msg.textContent = ""; draw(); }
+  function undo() { if (over || !chist.length) return; [user, sel, dir] = chist.pop(); bad.clear(); msg.textContent = ""; msg.className = "msg"; draw(); }
   ctx.bar({ undo, hint, extra: [btn("Check", check)] });
   ctx.onLevel(build);
 }
