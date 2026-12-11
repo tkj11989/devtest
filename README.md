@@ -83,6 +83,13 @@ Public repos get GitHub Actions minutes free.
 **Your own stock list:** copy `scanner/watchlist.example.txt` to `scanner/watchlist.txt`, edit it and push.
 Use NSE symbols (`RELIANCE`) or `BSE:` for BSE. The default list is NIFTY 50.
 
+**My Stocks tab:** pick any stocks (search + checkboxes, saved on your phone) and see, for each one, the
+nearest **demand zone below** and **supply zone above** the price on the 15‑min (Intraday), 60‑min (BTST)
+and daily (Weekly) charts, with status *IN ZONE / REACTING / NEAR / x% away*. Stocks currently inside a zone
+are listed first. Tap a stock for the chart, every valid zone and any zone setup (entry/stop/target).
+You can pick from the main scan list plus the ~115 liquid F&O stocks in `scanner/my_stocks.txt`; to add any
+other NSE stock, add its symbol to that file (the tab has an "edit on GitHub" link). The next scan includes it.
+
 ### Good to know
 
 * **Delays:** Yahoo data for NSE can lag the live market by a few minutes, and GitHub can start scheduled

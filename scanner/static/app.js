@@ -38,6 +38,7 @@ async function load() {
       const bt = await getJSON("data/btst_backtest.json").catch(() => null);
       window.Btst.set(await getJSON("data/btst_signals.json"), bt);
     } catch (e) { /* published from the next scan */ }
+    try { window.MyStocks.set(await getJSON("data/stocks/index.json")); } catch (e) { /* published from the next scan */ }
     $("#demo").classList.toggle("hidden", !meta.demo);
     res.forEach((r, i) => (state.data[cats[i]] = r));
     render();
@@ -59,11 +60,16 @@ function render() {
   if (btstValidated) { const nb = window.Btst.count(); $("#n-btst").textContent = nb ? nb : ""; }
   $("#btst-switch").classList.toggle("hidden", state.cat !== "btst");
   document.querySelectorAll("[data-bview]").forEach((b) => b.classList.toggle("active", b.dataset.bview === (localStorage.btstView || "validated")));
+  const nm = window.MyStocks.count();
+  $("#n-mine").textContent = nm ? nm : "";
   const ns = window.Signals.count();
   $("#n-signals").textContent = ns ? ns : "";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.cat === state.cat));
-  $(".controls").classList.toggle("hidden", state.cat === "signals" || (state.cat === "btst" && btstValidated));
+  const tabs = $(".tabs"), act = $(".tabs button.active");    // keep the active tab visible when the row scrolls
+  if (act && (act.offsetLeft + act.offsetWidth > tabs.scrollLeft + tabs.clientWidth || act.offsetLeft < tabs.scrollLeft)) tabs.scrollLeft = act.offsetLeft - 14;
+  $(".controls").classList.toggle("hidden", state.cat === "signals" || state.cat === "mine" || (state.cat === "btst" && btstValidated));
   if (state.cat === "signals") return window.Signals.render();
+  if (state.cat === "mine") return window.MyStocks.render();
   if (state.cat === "btst" && btstValidated) return window.Btst.render();
   if (!d) return;
   $("#hint").textContent = `${d.hint} · ${d.scanned} stocks scanned`;
@@ -232,4 +238,5 @@ document.querySelectorAll(".sheet-backdrop").forEach((b) => b.addEventListener("
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 setInterval(() => { if (!document.hidden) load(); }, 5 * 60000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+window.App = { render };
 load();

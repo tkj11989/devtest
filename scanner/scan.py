@@ -151,8 +151,49 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
 
     ctx = {"df": df.iloc[-150:], "zones": [z for z in zones if z.formed_idx >= len(df) - 400],
            "price": price, "trend": htf_trend, "tf": tf, "offset": max(0, len(df) - 150),
-           "vwap": vw_series.reindex(df.index[-150:])}
+           "vwap": vw_series.reindex(df.index[-150:]), "atr": a, "n": len(df), "day": day,
+           "approach_atr": cfg["approach_atr"], "all_zones": zones}
     return list(best.values()), ctx
+
+
+def _zone_row(z: Zone, price: float, a: float, n: int, approach_atr: float) -> dict:
+    st = _status(z, price, a, n, approach_atr) or "far"
+    return {"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
+            "status": st, "distance_pct": round((price - z.proximal) / price * 100, 2),
+            "tests": z.tests, "score": z.score, "base_count": z.base_count, "leg_strength": round(z.leg_strength, 2),
+            "formed_at": z.formed_at.isoformat()}
+
+
+def zone_map(data, symbol: str, category: str, params: ZoneParams | None = None) -> dict | None:
+    """All valid zones of one stock on one timeframe, independent of the scan filters: the nearest demand zone
+    at/below price and nearest supply zone at/above price, every zone sorted by distance, any actionable setup
+    (with entry/stop/target) the category scan found, and chart data."""
+    hits, ctx = analyse(data, symbol, category, params)
+    if ctx is None:
+        return None
+    price, a, n = ctx["price"], ctx["atr"], ctx["n"]
+    rows = [_zone_row(z, price, a, n, ctx["approach_atr"]) for z in ctx["all_zones"] if z.kind in ("demand", "supply")]
+    rows = [r for r in rows if (r["kind"] == "demand" and r["bottom"] <= price) or (r["kind"] == "supply" and r["top"] >= price)]
+    rows.sort(key=lambda r: abs(r["distance_pct"]) if r["status"] != "in_zone" else -1)
+    dem = [r for r in rows if r["kind"] == "demand"]
+    sup = [r for r in rows if r["kind"] == "supply"]
+    return {"tf": ctx["tf"], "price": round(price, 2), "trend": ctx["trend"],
+            "demand": dem[0] if dem else None, "supply": sup[0] if sup else None,
+            "zones": rows[:8], "setups": hits, "chart": _chart(symbol, ctx, ctx["all_zones"])}
+
+
+def _chart(symbol: str, ctx: dict, zones: list | None = None) -> dict:
+    df, off = ctx["df"], ctx["offset"]
+    zones = ctx["zones"] if zones is None else zones
+    return {
+        "symbol": symbol, "tf": ctx["tf"], "price": ctx["price"], "trend": ctx["trend"],
+        "candles": [[t.isoformat(), *(round(float(v), 2) for v in (r.open, r.high, r.low, r.close))]
+                    for t, r in df.iterrows()],
+        "vwap": [None if pd.isna(v) else round(float(v), 2) for v in ctx["vwap"]],
+        "zones": [{"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
+                   "start": max(0, z.formed_idx - z.base_count - off), "tests": z.tests,
+                   "score": z.score} for z in zones],
+    }
 
 
 class Scanner:
@@ -180,14 +221,5 @@ class Scanner:
         _, ctx = analyse(self.data, symbol, category, self.params)
         if ctx is None:
             return {"candles": [], "zones": []}
-        df, off = ctx["df"], ctx["offset"]
-        return {
-            "symbol": symbol, "tf": ctx["tf"], "price": ctx["price"], "trend": ctx["trend"],
-            "candles": [[t.isoformat(), *(round(float(v), 2) for v in (r.open, r.high, r.low, r.close))]
-                        for t, r in df.iterrows()],
-            "vwap": [None if pd.isna(v) else round(float(v), 2) for v in ctx["vwap"]],
-            "zones": [{"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
-                       "start": max(0, z.formed_idx - z.base_count - off), "tests": z.tests,
-                       "score": z.score} for z in ctx["zones"]],
-        }
+        return _chart(symbol, ctx)
 

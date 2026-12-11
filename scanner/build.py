@@ -44,6 +44,7 @@ def build_site(scanner: Scanner, out: Path, demo: bool) -> dict:
         raise SystemExit("Every symbol failed to download; not publishing (previous results stay live).")
     summary["signals"] = _build_signals(scanner, data_dir, demo)
     summary["btst"] = _build_btst(scanner, data_dir, demo)
+    summary["stocks"] = _build_stocks(scanner, data_dir, demo)
     (data_dir / "meta.json").write_text(json.dumps(summary))
     (out / ".nojekyll").touch()
     return summary
@@ -124,3 +125,59 @@ def _build_btst(scanner: Scanner, data_dir: Path, demo: bool) -> dict:
     except Exception:  # noqa: BLE001
         log.exception("btst backtest failed")
     return out
+
+
+def _brief(z: dict | None) -> dict | None:
+    return None if z is None else {k: z[k] for k in ("top", "bottom", "status", "distance_pct", "tests")}
+
+
+def _build_stocks(scanner: Scanner, data_dir: Path, demo: bool, pick_list: list[str] | None = None) -> dict:
+    """My Stocks tab: zone maps (all timeframes, both sides) for every selectable stock.
+    data/stocks/index.json = compact summary per stock; data/stocks/<sym>.json = full zones + charts."""
+    from .data import YahooData
+    from .scan import zone_map
+    from .universe import load_pick_list
+    try:
+        picks = pick_list if pick_list is not None else load_pick_list(scanner.universe)
+        extra = [s for s in picks if s not in scanner.universe]
+        extra_data = scanner.data if demo or not extra else YahooData(extra)
+        (data_dir / "stocks").mkdir(parents=True, exist_ok=True)
+        index, errors = [], []
+        for sym in picks:
+            src = scanner.data if sym in scanner.universe else extra_data
+            full, summ, change = {}, {}, None
+            for cat in CATEGORIES:
+                try:
+                    m = zone_map(src, sym, cat, scanner.params)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("stocks %s %s: %s", cat, sym, e)
+                    continue
+                if m is None:
+                    continue
+                full[cat] = m
+                summ[cat] = {"trend": m["trend"], "demand": _brief(m["demand"]), "supply": _brief(m["supply"]),
+                             "setup": bool(m["setups"])}
+            if not full:
+                errors.append(sym)
+                continue
+            try:
+                from .scan import _day_stats
+                change = _day_stats(src.candles(sym, "D"))["change_pct"]
+            except Exception:  # noqa: BLE001
+                pass
+            price = next(iter(full.values()))["price"]
+            if "intraday" in full:
+                price = full["intraday"]["price"]
+            (data_dir / "stocks" / f"{_safe(sym)}.json").write_text(json.dumps(
+                {"symbol": sym, "ticker": sym.split(":", 1)[1], "price": price, "change_pct": change, "tf": full},
+                separators=(",", ":"), default=str))
+            index.append({"symbol": sym, "ticker": sym.split(":", 1)[1], "file": f"data/stocks/{_safe(sym)}.json",
+                          "price": price, "change_pct": change, "tf": summ})
+        updated = scanner.data.now().isoformat(timespec="seconds")
+        (data_dir / "stocks" / "index.json").write_text(json.dumps(
+            {"updated_at": updated, "demo": demo, "stocks": index, "errors": errors[:30]}, separators=(",", ":"), default=str))
+        log.info("stocks: %d published, %d failed", len(index), len(errors))
+        return {"published": len(index), "failed": len(errors)}
+    except Exception as e:  # noqa: BLE001 - never break the rest of the site
+        log.exception("my-stocks build failed")
+        return {"error": str(e)}
