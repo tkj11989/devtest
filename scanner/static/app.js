@@ -1,5 +1,6 @@
 const $ = (s) => document.querySelector(s);
-const state = { cat: localStorage.cat || "intraday", side: "all", status: null, flags: new Set(), q: "", data: {}, meta: null };
+const TABS = ["mine", "intraday", "btst", "weekly"];
+const state = { cat: TABS.includes(localStorage.cat) ? localStorage.cat : "mine", side: "all", status: null, flags: new Set(), q: "", data: {}, meta: null };
 const SECTIONS = [
   ["in_zone", "demand", "In Demand Zone"],
   ["in_zone", "supply", "In Supply Zone"],
@@ -33,7 +34,10 @@ async function load() {
     const cats = ["intraday", "btst", "weekly"];
     const [meta, ...res] = await Promise.all([getJSON("data/meta.json"), ...cats.map((c) => getJSON(`data/${c}.json`))]);
     state.meta = meta;
-    try { window.Signals.set(await getJSON("data/signals.json")); } catch (e) { /* published from the next scan */ }
+    try {
+      const hist = await getJSON("data/momentum_history.json").catch(() => null);
+      window.Momentum.set(await getJSON("data/momentum.json"), hist);
+    } catch (e) { /* published from the next scan */ }
     try {
       const bt = await getJSON("data/btst_backtest.json").catch(() => null);
       window.Btst.set(await getJSON("data/btst_signals.json"), bt);
@@ -52,27 +56,27 @@ async function load() {
 
 function render() {
   const d = state.data[state.cat];
+  const watch = new Set(window.Watch.list());
+  const mineHits = (c) => (state.data[c]?.hits || []).filter((h) => watch.has(h.symbol));
   for (const c of ["intraday", "btst", "weekly"]) {
-    const n = state.data[c]?.hits?.length;
+    const n = mineHits(c).filter((h) => h.status === "in_zone").length;
     $(`#n-${c}`).textContent = n ? n : "";
   }
+  const nmo = window.Momentum.count();
+  if (nmo) $("#n-intraday").textContent = `${nmo} BUY`;
   const btstValidated = (localStorage.btstView || "validated") === "validated";
   if (btstValidated) { const nb = window.Btst.count(); $("#n-btst").textContent = nb ? nb : ""; }
   $("#btst-switch").classList.toggle("hidden", state.cat !== "btst");
   document.querySelectorAll("[data-bview]").forEach((b) => b.classList.toggle("active", b.dataset.bview === (localStorage.btstView || "validated")));
-  const nm = window.MyStocks.count();
-  $("#n-mine").textContent = nm ? nm : "";
-  const ns = window.Signals.count();
-  $("#n-signals").textContent = ns ? ns : "";
+  $("#n-mine").textContent = `${watch.size}/${window.Watch.MAX}`;
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.cat === state.cat));
   const tabs = $(".tabs"), act = $(".tabs button.active");    // keep the active tab visible when the row scrolls
   if (act && (act.offsetLeft + act.offsetWidth > tabs.scrollLeft + tabs.clientWidth || act.offsetLeft < tabs.scrollLeft)) tabs.scrollLeft = act.offsetLeft - 14;
-  $(".controls").classList.toggle("hidden", state.cat === "signals" || state.cat === "mine" || (state.cat === "btst" && btstValidated));
-  if (state.cat === "signals") return window.Signals.render();
+  $(".controls").classList.toggle("hidden", state.cat === "mine" || state.cat === "intraday" || (state.cat === "btst" && btstValidated) || !watch.size);
   if (state.cat === "mine") return window.MyStocks.render();
   if (state.cat === "btst" && btstValidated) return window.Btst.render();
   if (!d) return;
-  $("#hint").textContent = `${d.hint} · ${d.scanned} stocks scanned`;
+  $("#hint").textContent = `${d.hint} · your ${watch.size} stocks`;
   const t = d.updated_at ? new Date(d.updated_at) : null;
   if (t) {
     const sameDay = t.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) === new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" });
@@ -81,22 +85,31 @@ function render() {
     $("#updated").innerHTML = `${stale ? '<span style="color:var(--amber)">Delayed · </span>' : ""}Updated ${t.toLocaleString("en-IN", opts)}`;
   }
 
-  let hits = d.hits.filter((h) =>
+  const filt = state.cat !== "intraday";       // intraday shows signals first and all zones of your stocks below
+  let hits = mineHits(state.cat).filter((h) => !filt ||
     (state.side === "all" || h.kind === state.side) &&
     (!state.status || h.status === state.status) &&
     [...state.flags].every((f) => h[f]) &&
     (!state.q || h.ticker.toLowerCase().includes(state.q)));
 
-  let html = "";
+  let html = state.cat === "intraday" ? window.Momentum.panel() : "";
+  if (!watch.size) {
+    $("#list").innerHTML = html || `<div class="empty">Add up to ${window.Watch.MAX} stocks in <b>My 20</b>. Every tab shows only your stocks.</div>`;
+    return window.Momentum.bind();
+  }
+  let zones = "";
   for (const [st, kind, title] of SECTIONS) {
     const group = hits.filter((h) => h.status === st && h.kind === kind);
     if (!group.length) continue;
-    html += `<div class="section"><span class="dot" style="background:var(--${kind === "demand" ? "green" : "red"});opacity:${st === "approaching" ? .5 : 1}"></span>${title}<span class="count">${group.length}</span></div>`;
-    html += group.map(card).join("");
+    zones += `<div class="section"><span class="dot" style="background:var(--${kind === "demand" ? "green" : "red"});opacity:${st === "approaching" ? .5 : 1}"></span>${title}<span class="count">${group.length}</span></div>`;
+    zones += group.map(card).join("");
   }
-  if (d.errors?.length) html += `<div class="empty">${d.errors.length} stocks failed to load: ${esc(d.errors.slice(0, 3).join("; "))}</div>`;
-  $("#list").innerHTML = html || `<div class="empty">No stocks in or near a zone right now.</div>`;
-  document.querySelectorAll(".card").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.sym)));
+  const errs = (d.errors || []).filter((e) => watch.has(e.split(":").slice(0, 2).join(":")));
+  if (errs.length) zones += `<div class="empty">${errs.length} of your stocks failed to load: ${esc(errs.slice(0, 3).join("; "))}</div>`;
+  if (state.cat === "intraday") html += `<div class="section"><span class="dot" style="background:var(--muted)"></span>15‑min demand / supply zones</div>`;
+  $("#list").innerHTML = html + (zones || `<div class="empty">None of your stocks is in or near a zone right now.</div>`);
+  document.querySelectorAll(".card[data-sym]").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.sym)));
+  window.Momentum.bind();
 }
 
 function card(h) {
@@ -232,7 +245,6 @@ document.querySelectorAll("[data-status]").forEach((b) => b.addEventListener("cl
 document.querySelectorAll("[data-bview]").forEach((b) => b.addEventListener("click", () => {
   localStorage.btstView = b.dataset.bview; render(); window.scrollTo(0, 0);
 }));
-$("#search").addEventListener("input", (e) => { state.q = e.target.value.trim().toLowerCase(); render(); });
 $("#refresh").addEventListener("click", load);
 document.querySelectorAll(".sheet-backdrop").forEach((b) => b.addEventListener("click", () => $("#sheet").classList.add("hidden")));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

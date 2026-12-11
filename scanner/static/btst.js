@@ -120,7 +120,8 @@
   }
 
   function alertsBlock() {
-    const server = (S.run.alerts || []).slice().reverse();
+    const w = new Set(window.Watch.list());
+    const server = (S.run.alerts || []).filter((a) => !a.symbol || w.has(a.symbol)).slice().reverse();
     const ps = positions().filter((p) => p.status === "open");
     const posAlerts = ps.flatMap((p) => L.lifecycle(Object.assign({}, p), (S.run.snapshots || {})[p.symbol], Date.now()).alerts
       .filter((a) => a.level !== "info").map((a) => ({ key: `${p.symbol}|${a.type}|${S.run.session}`, message: `${p.ticker}: ${a.msg}` })));
@@ -163,14 +164,15 @@
     const list = $("#list");
     if (!S.run) { list.innerHTML = `<div class="empty">No BTST validation published yet. It appears after the next scan.</div>`; return; }
     if (S.run.error) { list.innerHTML = `<div class="empty">BTST engine error in the last scan: ${esc(S.run.error)}</div>`; return; }
-    const items = S.run.results.map((r) => [r, decide(r)]);
+    if (!window.Watch.list().length) { list.innerHTML = `<div class="empty">Add up to ${window.Watch.MAX} stocks in <b>My 20</b> to see BTST validation for them.</div>`; return; }
+    const items = mine().map((r) => [r, decide(r)]);
     const shown = applyFilters(items);
     const n = { BUY: 0, WATCHLIST: 0 };
     items.forEach(([, o]) => { if (n[o.decision] != null) n[o.decision]++; });
     const t = new Date(S.run.evaluated_at).toLocaleString("en-IN", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
     list.innerHTML = `${marketStrip()}
       <div class="sigbar"><span>Validated ${esc(t)} IST · ${n.BUY} BUY · ${n.WATCHLIST} watch</span><button id="bt-settings" class="chip">⚙ Account</button></div>
-      ${alertsBlock()}${positionsBlock()}${filtersBar(S.run.results)}
+      ${alertsBlock()}${positionsBlock()}${filtersBar(mine())}
       ${shown.length ? (S.table ? table(shown) : shown.map(([r, o]) => card(r, o)).join("")) :
         `<div class="empty">Nothing matches. NO TRADE is the default: a BTST needs every mandatory condition, delivery data and the 14:30–15:20 window.<br><button class="chip" data-dec="all" style="margin-top:10px">Show all with reasons</button></div>`}
       ${backtestBlock()}
@@ -261,9 +263,14 @@
     });
   }
 
+  function mine() {                       // only the user's stocks (My 20)
+    const w = new Set(window.Watch.list());
+    return (S.run?.results || []).filter((r) => w.has(r.symbol));
+  }
+
   function count() {
     if (!S.run || !S.run.results) return 0;
-    return S.run.results.filter((r) => decide(r).decision === "BUY").length;
+    return mine().filter((r) => decide(r).decision === "BUY").length;
   }
   window.Btst = { set(run, bt) { S.run = run; S.bt = bt; }, render, count };
 })();

@@ -28,11 +28,10 @@
 <div id="demo" class="demo hidden">DEMO DATA. Prices are synthetic, not real market prices.</div>
 
 <nav class="tabs" role="tablist">
-  <button role="tab" data-cat="intraday" class="active">Intraday <b id="n-intraday"></b></button>
+  <button role="tab" data-cat="mine" class="active">My 20 <b id="n-mine"></b></button>
+  <button role="tab" data-cat="intraday">Intraday <b id="n-intraday"></b></button>
   <button role="tab" data-cat="btst">BTST <b id="n-btst"></b></button>
   <button role="tab" data-cat="weekly">Weekly <b id="n-weekly"></b></button>
-  <button role="tab" data-cat="signals">Signals <b id="n-signals"></b></button>
-  <button role="tab" data-cat="mine">My Stocks <b id="n-mine"></b></button>
 </nav>
 
 <div id="btst-switch" class="seg hidden"><button data-bview="validated">Validated BTST</button><button data-bview="zones">Demand zones</button></div>
@@ -51,7 +50,7 @@
     <button data-flag="vwap_ok" class="chip">VWAP ✓</button>
     <button data-flag="volume_ok" class="chip">Volume ✓</button>
   </div>
-  <input id="search" type="search" placeholder="Search stock" autocomplete="off">
+  
 </div>
 
 <main id="list"></main>
@@ -66,11 +65,10 @@
   </div>
 </div>
 
-<script src="validation.js"></script>
-<script src="signals.js"></script>
 <script src="btst_logic.js"></script>
 <script src="btst.js"></script>
 <script src="mystocks.js"></script>
+<script src="momentum.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

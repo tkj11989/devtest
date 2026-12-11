@@ -155,3 +155,6 @@ table.mzt tr.supply td:first-child{color:var(--red)}
 .seg button:disabled{opacity:.35}
 .tabs{overflow-x:auto;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
 .tabs button{white-space:nowrap;flex:1 0 auto;padding:10px 11px}
+.pill.fail{background:var(--red-bg);color:var(--red)}
+.mspick.off{opacity:.4}
+.tabs button b{font-size:12px}
