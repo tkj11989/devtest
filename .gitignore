@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.env
+.tokens/
+config.yaml
+logs/
+data/*.csv
+KILL
+.venv/
+.pytest_cache/
+site/

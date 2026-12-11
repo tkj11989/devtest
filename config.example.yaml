@@ -1,0 +1,40 @@
+# Copy to config.yaml and edit.
+
+mode: paper                 # paper | live   (live places REAL orders)
+data_broker: fyers          # where candles/LTP come from: fyers | zerodha
+exec_broker: zerodha        # where orders go in live mode: fyers | zerodha
+
+timeframe: 5                # candle size in minutes (1, 3, 5, 15, 30, 60)
+lookback_days: 10           # history fetched each bar for indicators
+
+symbols:                    # common format EXCHANGE:SYMBOL (equity)
+  - NSE:RELIANCE
+  - NSE:INFY
+
+strategy:
+  name: ema_crossover
+  params:
+    fast: 9
+    slow: 21
+    allow_short: false
+
+sizing:
+  product: INTRADAY          # INTRADAY | CNC
+  capital_per_trade: 20000   # qty = floor(capital_per_trade / price)
+
+risk:
+  max_daily_loss: 2000       # rupees; breach => square off & stop for the day
+  max_qty_per_order: 500
+  max_open_positions: 3
+  max_orders_per_day: 40
+  trade_start: "09:20"
+  trade_end: "15:00"         # no new entries after this
+  square_off: "15:10"        # flatten intraday positions
+  kill_switch_file: KILL     # create this file to halt immediately
+
+paper:
+  starting_cash: 100000
+  slippage_bps: 5
+
+backtest:
+  cost_bps: 6                # brokerage+STT+slippage per side, approx
