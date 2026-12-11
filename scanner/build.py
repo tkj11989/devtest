@@ -42,6 +42,32 @@ def build_site(scanner: Scanner, out: Path, demo: bool) -> dict:
     failed = [c for c in CATEGORIES if summary["categories"][c] == 0 and scanner.last_errors.get(c, 0) >= len(scanner.universe)]
     if len(failed) == len(CATEGORIES):
         raise SystemExit("Every symbol failed to download; not publishing (previous results stay live).")
+    summary["signals"] = _build_signals(scanner, data_dir, demo)
     (data_dir / "meta.json").write_text(json.dumps(summary))
     (out / ".nojekyll").touch()
     return summary
+
+
+def _build_signals(scanner: Scanner, data_dir: Path, demo: bool) -> dict:
+    """Run the Intraday Trade Validation Engine and publish data/signals.json + history log.
+    A failure here never breaks the zone scanner."""
+    import os
+
+    from .data import DemoData, YahooData
+    from .intraday.config import load_config
+    from .intraday.events import yahoo_earnings
+    from .intraday.runner import CONTEXT_SYMBOLS, run_validation, update_history
+    try:
+        cfg = load_config(**({"derivatives_enabled": False} if demo else {}))
+        ctx = scanner.data if demo else YahooData(CONTEXT_SYMBOLS)
+        run = run_validation(scanner.data, ctx, scanner.universe, cfg=cfg, now=scanner.data.now(),
+                             earnings_fn=None if demo else yahoo_earnings)
+        run["demo"] = demo
+        (data_dir / "signals.json").write_text(json.dumps(run, separators=(",", ":"), default=str))
+        added = update_history(data_dir, run, None if demo else os.environ.get("PAGES_URL"))
+        log.info("signals: %s, %d new history rows", run["counts"], added)
+        return run["counts"]
+    except Exception as e:  # noqa: BLE001
+        log.exception("intraday validation failed")
+        (data_dir / "signals.json").write_text(json.dumps({"error": str(e), "results": [], "demo": demo}))
+        return {"error": str(e)}

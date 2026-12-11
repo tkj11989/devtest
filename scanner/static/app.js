@@ -33,6 +33,7 @@ async function load() {
     const cats = ["intraday", "btst", "weekly"];
     const [meta, ...res] = await Promise.all([getJSON("data/meta.json"), ...cats.map((c) => getJSON(`data/${c}.json`))]);
     state.meta = meta;
+    try { window.Signals.set(await getJSON("data/signals.json")); } catch (e) { /* published from the next scan */ }
     $("#demo").classList.toggle("hidden", !meta.demo);
     res.forEach((r, i) => (state.data[cats[i]] = r));
     render();
@@ -50,7 +51,11 @@ function render() {
     const n = state.data[c]?.hits?.length;
     $(`#n-${c}`).textContent = n ? n : "";
   }
+  const ns = window.Signals.count();
+  $("#n-signals").textContent = ns ? ns : "";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.cat === state.cat));
+  $(".controls").classList.toggle("hidden", state.cat === "signals");
+  if (state.cat === "signals") return window.Signals.render();
   if (!d) return;
   $("#hint").textContent = `${d.hint} · ${d.scanned} stocks scanned`;
   const t = d.updated_at ? new Date(d.updated_at) : null;

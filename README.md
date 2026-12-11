@@ -95,6 +95,53 @@ Use NSE symbols (`RELIANCE`) or `BSE:` for BSE. The default list is NIFTY 50.
   Actions tab if that happens.
 * **Public data:** the app URL is public (like the repo), but it only contains scan results.
 
+### Intraday Trade Validation (Signals tab)
+
+Intraday trades only. Every 15-min scan runs NIFTY, BANKNIFTY and each stock through a mandatory checklist
+(`scanner/intraday/`). The output is always **BUY**, **SELL** or **NO TRADE**, and NO TRADE is the default.
+
+**Mandatory gates.** Any one FAIL or UNAVAILABLE means NO TRADE, whatever the score:
+
+| Area | Rule |
+|---|---|
+| Data | candles consistent, last completed 15-min candle ≤ 35 min old, ≥ 20 days of daily history; only completed candles are used (no look-ahead), swings are confirmed fractals (no repainting) |
+| Time | new entries only 09:30–14:45 IST |
+| Market | NIFTY must be available. BUY needs Bullish or Strong Bullish, SELL needs Bearish or Strong Bearish (NIFTY 30%, BANKNIFTY 20%, breadth 25%, global futures 15%, VIX 10%; missing parts are listed and their weight redistributed) |
+| Technical | ≥ 3 of 4 directional votes (VWAP, EMA, Supertrend, MACD). Price on the right side of VWAP, EMA20 vs EMA50 aligned, Supertrend aligned, plus ≥ 2 of RSI (55–75 BUY / 25–45 SELL), ADX ≥ 25 with DI agreeing, MACD |
+| Price action | HH/HL (or LH/LL) structure, a confirmed breakout/breakdown with follow-through, a retest or fresh zone retest (false breakouts rejected), a confirmation candle, signal-candle volume ≥ 1.5× its time-slot average |
+| Volume / liquidity | day RVOL ≥ 0.8 with expansion; stocks ≥ ₹50 cr average daily turnover |
+| Volatility | VIX ≤ 25; today's range ≤ 2.5× daily ATR |
+| Events | results or a market event (from `scanner/events.json`) **today** = NO TRADE; within 3 days = warning |
+| Risk | stop-loss beyond the structure (0.5–3 × 15-min ATR); R:R to Target 1 ≥ 1:2; no strong opposite level within 1R (no BUY right under resistance, no SELL right above support); quantity ≥ 1 |
+| Account (re-checked on your phone) | risk 0.5–1% of capital per trade; daily loss limit; max open positions; never add to or average an open position; max 1 position per sector |
+
+**Score.** Market 15, Technical 20, Price action 20, S/R 10, Volume/liquidity 10, F&O 10, R:R 15. F&O weight is
+redistributed for non-F&O instruments. Missing F&O data for an F&O instrument scores 0 and is never assumed.
+85+ high confidence, 75–84 good, 60–74 weak, < 60 reject; **75 is the minimum to trade**. The score measures setup
+quality, not the probability of profit.
+
+**F&O (confirmation only).** PCR, call/put OI and change near ATM (writing vs unwinding), max pain and ATM option
+spread/volume come from the free NSE option chain. NSE often blocks cloud servers. When it does, or when the data is
+older than 35 minutes, the check shows **UNAVAILABLE** and earns no points. Futures OI is not available from a free feed.
+
+**In the app:** tap **⚙ Account** to enter capital, risk %, leverage, daily loss limit, today's P&L, open
+positions and NIFTY/BANKNIFTY lot sizes. These stay on your phone. Every signal is re-checked against them, and they
+can only make a decision stricter. Signals older than 35 minutes are never shown as trades. Tap any card for the
+full PASS/FAIL/WARNING/UNAVAILABLE checklist and the validation report (why considered, confirmations, failures,
+risks, invalidation, final decision).
+
+**Events file.** Copy `scanner/events.example.json` to `scanner/events.json` and list RBI policy, Budget, Fed dates
+and so on. Results dates come from Yahoo automatically. Live news is **not** checked, so check headlines yourself.
+
+**History.** Each scan's decisions are logged once per candle in `data/history/<date>.json` (last 30 days) on the site.
+
+```bash
+python -m scanner validate                    # live checklist summary in the terminal
+python -m scanner validate --symbol NSE:INFY  # full checklist + report for one instrument
+```
+
+Tune thresholds in `scanner/intraday_config.json` (any key from `scanner/intraday/config.py`).
+
 ### Run it on your PC (optional)
 
 ```bash
