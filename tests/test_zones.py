@@ -62,6 +62,21 @@ def test_rally_base_drop_supply_and_test_count():
     assert len(s) == 1 and s[0].pattern == "RBD" and s[0].tests == 1
 
 
+def _supply_with_tests(n):
+    rows = noise(30)
+    rows += [(100, 103, 99.9, 102.9), (102.9, 103.3, 102.5, 102.7), (102.7, 102.8, 98.6, 98.7)]
+    for _ in range(n):
+        rows += [(98.7, 99.5, 98.5, 99.0)] * 2
+        rows += [(99.0, 102.8, 98.9, 101.0)]                # into the zone: one test
+        rows += [(101.0, 101.2, 99.0, 99.2)] * 2
+    return [z for z in detect_zones(bars(rows)) if z.kind == "supply"]
+
+
+def test_max_two_tests():
+    assert _supply_with_tests(2)[0].tests == 2
+    assert _supply_with_tests(3) == []                      # third test: zone exhausted
+
+
 def test_broken_zone_dropped():
     rows = noise(30)
     rows += [(100, 100.2, 97.0, 97.2), (97.2, 97.8, 96.8, 97.4), (97.3, 101.6, 97.1, 101.5)]
