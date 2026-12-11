@@ -35,6 +35,20 @@ def test_drop_base_rally_demand_zone():
     assert z.tests == 0
 
 
+def _dbr_with_base(n_base):
+    rows = noise(30)
+    rows += [(100, 100.2, 97.0, 97.2)]                                   # leg-in: drop
+    rows += [(97.2, 97.8, 96.8, 97.4) if i % 2 else (97.4, 97.9, 96.9, 97.3) for i in range(n_base)]
+    rows += [(97.3, 101.6, 97.1, 101.5)]                                 # leg-out: rally
+    rows += noise(10, 102)
+    return [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
+
+
+def test_base_limited_to_three_candles():
+    assert _dbr_with_base(3)[0].base_count == 3
+    assert _dbr_with_base(4) == []         # 4 base candles: rejected, not truncated to 3
+
+
 def test_rally_base_drop_supply_and_test_count():
     rows = noise(30)
     rows += [(100, 103, 99.9, 102.9)]                      # leg-in rally

@@ -1,6 +1,6 @@
 """Demand & supply zone detection.
 
-A zone is a *base* (1..N small-bodied candles where price paused) followed by an
+A zone is a *base* (1-3 small-bodied candles where price paused) followed by an
 *explosive leg-out* (big-bodied candle, range >= k*ATR) that breaks out of the base.
 
   leg-out up   -> DEMAND zone   (DBR = drop-base-rally, RBR = rally-base-rally)
@@ -25,7 +25,7 @@ class ZoneParams:
     base_body_ratio: float = 0.5    # base candle: body <= 50% of its range
     leg_body_ratio: float = 0.6     # leg candle: body >= 60% of range
     leg_atr_mult: float = 1.2       # leg candle: range >= 1.2 x ATR
-    max_base: int = 5               # max base candles
+    max_base: int = 3               # max base candles; longer consolidations are rejected
     max_height_atr: float = 1.8     # skip zones taller than this (too vague)
     atr_period: int = 14
 
@@ -89,7 +89,7 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
         while j >= 0 and is_base[j] and (k - j) <= p.max_base:
             j -= 1
         nb = k - 1 - j
-        if nb < 1 or j < 0:
+        if nb < 1 or j < 0 or is_base[j]:   # no base, or base longer than max_base
             continue
         b0, b1 = j + 1, k                       # base = [b0, b1)
         bull = c[k] > o[k]
@@ -163,7 +163,7 @@ def trend(df: pd.DataFrame, span: int = 20) -> str:
 def score_zone(z: Zone, htf_trend: str) -> float:
     s = min(z.leg_strength, 3.0) / 3.0 * 30                       # explosiveness  (30)
     s += {0: 25, 1: 12}.get(z.tests, 0)                           # freshness      (25)
-    s += 15 if z.base_count <= 2 else 10 if z.base_count <= 4 else 5   # time at level (15)
+    s += {1: 15, 2: 12}.get(z.base_count, 8)                      # less time at level = stronger (15)
     s += 10 if z.pattern in ("DBR", "RBD") else 7                 # reversal > continuation (10)
     aligned = (z.kind == "demand" and htf_trend == "up") or (z.kind == "supply" and htf_trend == "down")
     against = (z.kind == "demand" and htf_trend == "down") or (z.kind == "supply" and htf_trend == "up")
