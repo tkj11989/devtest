@@ -10,7 +10,8 @@ Demand: proximal = highest base body, distal = lowest low of base + leg-out.
 Supply: proximal = lowest base body,  distal = highest high of base + leg-out.
 
 After formation we walk forward: each re-entry into the zone is a "test";
-a close beyond the distal line invalidates (breaks) the zone.
+a close beyond the distal line invalidates (breaks) the zone. Zones tested
+more than `max_tests` times (default 2) are dropped as exhausted.
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ class ZoneParams:
     leg_atr_mult: float = 1.2       # leg candle: range >= 1.2 x ATR
     max_base: int = 3               # max base candles; longer consolidations are rejected
     max_height_atr: float = 1.8     # skip zones taller than this (too vague)
+    max_tests: int = 2              # drop zones price has returned to more than this many times
     atr_period: int = 14
 
 
@@ -111,8 +113,8 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
             continue
         z = Zone(kind, pattern, float(prox), float(dist), df.index[k], k, nb, float(rng[k] / a[k]))
         _walk_forward(z, h, l, c)
-        if not z.broken:
-            zones.append(z)
+        if not z.broken and z.tests <= p.max_tests:   # filter before dedupe so a worn-out
+            zones.append(z)                             # zone can't hide a valid older one
     return _dedupe(zones)
 
 

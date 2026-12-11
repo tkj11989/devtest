@@ -53,6 +53,8 @@ to open a chart with the zones drawn on it.
 * Demand zone = highest base body (proximal) down to the lowest low (distal). Supply is the mirror.
 * Each return of price into the zone counts as a **test**. A close beyond the distal line
   **breaks** the zone and removes it.
+* Zones tested **more than 2 times** are dropped as exhausted. This includes a visit happening now,
+  so a stock touching a zone for the 3rd time won't be listed.
 * **Score (0–100)**: leg strength 30, freshness 25, fewer base candles 15 (1 = 15, 2 = 12, 3 = 8), reversal pattern 10,
   higher-timeframe trend agreement 20.
 
