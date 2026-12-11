@@ -1,7 +1,7 @@
 """Demand & supply zone detection.
 
 A zone is a *base* (max 2 small-bodied candles right where the rally / drop starts; any earlier
-small candles are ignored) followed by a
+small candles are ignored; with no small candle, the last opposite-colour candle) followed by a
 *leg-out*: either one explosive candle (body >= 60% of range, range >= k*ATR) or a run of
 2+ consecutive same-colour candles each with body >= 60% of range. The leg-out must also
 break structure: close beyond the previous swing high (demand) / swing low (supply).
@@ -104,19 +104,23 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
     for k in range(p.atr_period, n):             # k = first leg-out candle
         if not strong[k]:
             continue
+        bull = bool(green[k])
+        if not bull and not red[k]:
+            continue
         j = k - 1
         while j >= 0 and is_base[j] and (k - j) <= p.max_base:
             j -= 1
         nb = k - 1 - j
-        if nb < 1:                              # no small candle right before the leg-out
-            continue
-        b0, b1 = j + 1, k                       # base = max 2 small candles where the rally starts;
+        if nb < 1:                              # no small candle where the rally starts: the last opposite-colour
+            if k < 1 or not (red[k - 1] if bull else green[k - 1]):   # candle (red before a rally) is the base
+                continue
+            nb, j = 1, k - 2
+        b0, b1 = j + 1, k                       # base = max 2 small candles (or the last red) where the rally starts;
         jj = j                                  # earlier small candles are ignored
         while jj > 0 and is_base[jj]:
             jj -= 1                             # leg-in = last big candle before the quiet area
-        bull = bool(green[k])
-        if not bull and not red[k]:
-            continue
+        if jj < 0 or b0 == k - 1 and not is_base[b0]:
+            jj = b0                             # no-base case: the red candle itself is the drop into the zone
         same = green if bull else red
         level = _prev_swing(h, l, b0, b1, bull, p)  # previous swing high (demand) / low (supply)
         # extend the leg over consecutive strong candles of the same colour until structure breaks

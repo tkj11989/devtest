@@ -266,3 +266,20 @@ def test_leg_out_single_candle_must_be_explosive():
     assert _dbr_leg([(97.4, 101.0, 97.3, 100.9, 3000)])    # explosive and breaks 100.5
     weak = [(100.0, 100.9, 99.9, 100.8, 3000)]             # gap-up small candle: strong body, breaks 100.5, not explosive
     assert _dbr_leg(weak) == []
+
+
+def test_no_small_candle_last_red_candle_is_the_base():
+    rows = noise(30)                                       # swing highs at 100.5
+    rows += [(100, 100.2, 98.0, 98.2)]                     # drop
+    rows += [(98.2, 98.4, 96.9, 97.0)]                     # last red candle (big body, not small)
+    rows += _run(4, start=97.0, step=1.0)                  # strong green run, closes 101.0 > 100.5
+    rows += noise(6, 103)
+    z = [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
+    assert len(z) == 1 and z[0].base_count == 1 and z[0].pattern == "DBR"
+    assert z[0].proximal == pytest.approx(98.2)            # red candle's body top
+    assert z[0].distal == pytest.approx(96.9)              # lowest low of the red candle / first green
+
+
+def test_leg_out_must_close_above_previous_high_not_just_wick():
+    leg = [(97.4, 99.5, 97.3, 99.4, 3000), (99.4, 100.9, 99.3, 100.4)]   # wick 100.9 crosses 100.5, close 100.4 does not
+    assert _dbr_leg(leg) == []

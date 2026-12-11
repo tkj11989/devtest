@@ -54,7 +54,8 @@ for your capital per trade (₹10,000 by default). Tap a card to open a chart wi
 ### How zones are detected (`scanner/zones.py`)
 
 * **Base** = max 2 small candles (body ≤ 50% of their range) right where the rally (or drop) starts. Only those are
-  the base; any earlier small candles are ignored. The demand zone is drawn where the green candles start.
+  the base; any earlier small candles are ignored. If there is no small candle (a V‑turn), the last red candle before
+  the green run is the base. The demand zone is drawn where the green candles start.
 * **Leg-out** = either one **explosive** candle (body ≥ 60% of its range, range ≥ 1.2× ATR) or a **run of 2+
   consecutive green (red for supply) candles, each with body ≥ 60%** of its range (up to 5 candles), on
   **volume ≥ 1.2× the average of the previous 20 candles**.
