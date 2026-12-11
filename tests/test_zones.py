@@ -4,8 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from algo.models import IST
-from scanner.data import DemoData, LiveData, completed
+from scanner.data import IST, DemoData, YahooData, completed
 from scanner.scan import _status, analyse
 from scanner.zones import Zone, detect_zones, score_zone
 
@@ -91,21 +90,37 @@ def test_demo_scan_end_to_end():
                     assert h["kind"] == "demand" and "Strong close" in h["badges"]
 
 
-class FakeBroker:
-    def __init__(self):
-        self.calls = []
+def fake_yahoo(calls):
+    def download(tickers, period, interval, **kw):
+        calls.append((tuple(tickers), interval))
+        if interval == "1d":
+            idx = pd.date_range("2026-11-02", periods=30, freq="B", tz="Asia/Kolkata")
+        else:
+            idx = pd.date_range("2026-12-10 09:15", periods=8, freq=interval.replace("m", "min"), tz="Asia/Kolkata")
+            idx = idx.append(pd.DatetimeIndex([idx[-1] + pd.Timedelta(minutes=7)]))   # stray live row
+        frames = {}
+        for t in tickers:
+            f = pd.DataFrame({"Open": 10.0, "High": 11.0, "Low": 9.0, "Close": 10.5, "Adj Close": 10.5,
+                              "Volume": 100.0}, index=idx)
+            f.iloc[1] = np.nan                                                       # missing bar
+            if t == "BAD.BO":
+                f[:] = np.nan                     # yfinance returns all-NaN columns for failed tickers
+            frames[t] = f
+        return pd.concat(frames, axis=1)
+    return download
 
-    def history(self, symbol, start, end, tf):
-        self.calls.append((start, end))
-        idx = pd.date_range(start.date(), end.date(), freq="D", tz="Asia/Kolkata")
-        return pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0}, index=idx)
 
-
-def test_live_data_chunks_and_caches():
-    fb = FakeBroker()
-    ld = LiveData(fb, min_interval=0)
-    df = ld.candles("NSE:X", "D")
-    assert len(fb.calls) == 2                               # 420 days -> 2 chunks of <=360
-    assert not df.index.duplicated().any()
-    ld.candles("NSE:X", "D")
-    assert len(fb.calls) == 2                               # served from cache
+def test_yahoo_parsing_and_batching():
+    calls = []
+    yd = YahooData(["NSE:INFY", "NSE:M&M", "BSE:BAD"], download=fake_yahoo(calls))
+    assert YahooData.to_yahoo("NSE:M&M") == "M&M.NS" and YahooData.to_yahoo("BSE:BAD") == "BAD.BO"
+    df = yd.candles("NSE:INFY", 15)
+    assert list(df.columns) == ["open", "high", "low", "close", "volume"]
+    assert str(df.index.tz) == "Asia/Kolkata"
+    assert len(df) == 7                         # 8 bars - 1 NaN; stray 7-minute row dropped
+    yd.candles("NSE:M&M", 15)
+    assert len(calls) == 1                      # one batch request per timeframe
+    d = yd.candles("NSE:INFY", "D")
+    assert (d.index == d.index.normalize()).all()
+    with pytest.raises(LookupError):
+        yd.candles("BSE:BAD", 15)

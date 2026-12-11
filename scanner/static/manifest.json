@@ -2,7 +2,7 @@
   "name": "Zone Scanner",
   "short_name": "Zones",
   "description": "Demand & supply zone stock scanner for Intraday, BTST and Weekly trades",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#0f1419",
   "theme_color": "#0f1419",

@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import logging
-import threading
-from datetime import datetime, time as dtime
 
 import pandas as pd
 
@@ -99,6 +97,14 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
             opp = [x.proximal for x in zones if x.kind == "demand" and x.proximal < entry]
             target = max(opp) if opp else None
         risk = abs(entry - stop)
+        if target is None and risk > 0:      # no opposite zone: recent swing extreme, else 2R
+            recent = df.iloc[-60:]
+            if z.kind == "demand":
+                swing = float(recent["high"].max())
+                target = swing if swing > entry + risk else entry + 2 * risk
+            else:
+                swing = float(recent["low"].min())
+                target = swing if swing < entry - risk else entry - 2 * risk
         rr = round(abs(target - entry) / risk, 2) if target and risk > 0 else None
 
         hit = {
@@ -123,9 +129,7 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
 class Scanner:
     def __init__(self, data, universe: list[str], params: ZoneParams | None = None):
         self.data, self.universe, self.params = data, universe, params
-        self.results: dict[str, dict] = {}
-        self._lock = threading.Lock()
-        self.running = False
+        self.last_errors: dict[str, int] = {}
 
     def scan(self, category: str) -> dict:
         hits, errors = [], []
@@ -137,22 +141,11 @@ class Scanner:
                 log.warning("%s %s: %s", category, sym, e)
                 errors.append(f"{sym}: {e}")
         hits.sort(key=lambda x: (STATUS_ORDER[x["status"]], -x["score"]))
+        self.last_errors[category] = len(errors)
         res = {"category": category, **{k: CATEGORIES[category][k] for k in ("label", "hint")},
                "updated_at": self.data.now().isoformat(timespec="seconds"),
                "scanned": len(self.universe), "hits": hits, "errors": errors[:20]}
-        with self._lock:
-            self.results[category] = res
         return res
-
-    def scan_all(self) -> None:
-        if self.running:
-            return
-        self.running = True
-        try:
-            for c in CATEGORIES:
-                self.scan(c)
-        finally:
-            self.running = False
 
     def chart(self, symbol: str, category: str) -> dict:
         _, ctx = analyse(self.data, symbol, category, self.params)
@@ -161,12 +154,10 @@ class Scanner:
         df, off = ctx["df"], ctx["offset"]
         return {
             "symbol": symbol, "tf": ctx["tf"], "price": ctx["price"], "trend": ctx["trend"],
-            "candles": [[t.isoformat(), r.open, r.high, r.low, r.close] for t, r in df.iterrows()],
-            "zones": [{"kind": z.kind, "pattern": z.pattern, "top": z.top, "bottom": z.bottom,
+            "candles": [[t.isoformat(), *(round(float(v), 2) for v in (r.open, r.high, r.low, r.close))]
+                        for t, r in df.iterrows()],
+            "zones": [{"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
                        "start": max(0, z.formed_idx - z.base_count - off), "tests": z.tests,
                        "score": z.score} for z in ctx["zones"]],
         }
 
-
-def market_open(now: datetime) -> bool:
-    return now.weekday() < 5 and dtime(9, 15) <= now.time() <= dtime(15, 35)

@@ -8,3 +8,4 @@ data/*.csv
 KILL
 .venv/
 .pytest_cache/
+site/

@@ -12,30 +12,35 @@ const STATUS_LABEL = { in_zone: "IN", bouncing: "REACTING FROM", approaching: "A
 const fmt = (n, d = 2) => (n == null ? "–" : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-async function api(path, opts = {}) {
-  const headers = { ...(opts.headers || {}) };
-  if (localStorage.token) headers["X-Token"] = localStorage.token;
-  const r = await fetch(path, { ...opts, headers });
-  if (r.status === 401) { $("#login").classList.remove("hidden"); throw new Error("auth"); }
+async function getJSON(path) {
+  const r = await fetch(`${path}?t=${Date.now()}`, { cache: "no-store" });
   if (!r.ok) throw new Error(r.statusText);
   return r.json();
 }
 
-async function load(cat = state.cat) {
+function istNow() {
+  return new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
+}
+
+function marketOpen() {
+  const t = istNow(), m = t.getHours() * 60 + t.getMinutes();
+  return t.getDay() >= 1 && t.getDay() <= 5 && m >= 555 && m <= 935;
+}
+
+async function load() {
+  $("#refresh").classList.add("spin");
   try {
-    if (!state.meta) {
-      state.meta = await api("/api/meta");
-      $("#demo").classList.toggle("hidden", !state.meta.demo);
-    }
     const cats = ["intraday", "btst", "weekly"];
-    const res = await Promise.all(cats.map((c) => api(`/api/scan/${c}`)));
+    const [meta, ...res] = await Promise.all([getJSON("data/meta.json"), ...cats.map((c) => getJSON(`data/${c}.json`))]);
+    state.meta = meta;
+    $("#demo").classList.toggle("hidden", !meta.demo);
     res.forEach((r, i) => (state.data[cats[i]] = r));
-    const running = res.some((r) => r.running || r.pending);
-    $("#refresh").classList.toggle("spin", running);
     render();
-    if (running) setTimeout(load, 3000);
   } catch (e) {
-    if (e.message !== "auth") $("#updated").textContent = "Offline";
+    $("#updated").textContent = state.data[state.cat] ? "Offline" : "No data yet";
+    if (!state.data[state.cat]) $("#list").innerHTML = `<div class="empty">No scan results yet. The first GitHub Actions run publishes them.</div>`;
+  } finally {
+    $("#refresh").classList.remove("spin");
   }
 }
 
@@ -46,10 +51,15 @@ function render() {
     $(`#n-${c}`).textContent = n ? n : "";
   }
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.cat === state.cat));
-  if (!d || d.pending) { $("#list").innerHTML = `<div class="empty">Scanning stocks…</div>`; return; }
+  if (!d) return;
   $("#hint").textContent = `${d.hint} · ${d.scanned} stocks scanned`;
   const t = d.updated_at ? new Date(d.updated_at) : null;
-  $("#updated").textContent = t ? `Updated ${t.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })}` : "";
+  if (t) {
+    const sameDay = t.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) === new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" });
+    const opts = { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata", ...(sameDay ? {} : { day: "numeric", month: "short" }) };
+    const stale = marketOpen() && Date.now() - t.getTime() > 40 * 60000;
+    $("#updated").innerHTML = `${stale ? '<span style="color:var(--amber)">Delayed · </span>' : ""}Updated ${t.toLocaleString("en-IN", opts)}`;
+  }
 
   let hits = d.hits.filter((h) =>
     (state.side === "all" || h.kind === state.side) &&
@@ -105,10 +115,11 @@ async function openDetail(sym) {
       <div><span>Trend</span><b>${h.trend}</b></div>
       <div><span>Day volume</span><b>${h.vol_ratio}× avg</b></div>
     </div>
-    <p class="muted" style="font-size:12px">Target = nearest opposite zone. Zone formed ${new Date(h.formed_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })} IST.</p>`;
+    <p class="muted" style="font-size:12px">Target = nearest opposite zone, else recent swing high/low, else 2× risk. Zone formed ${new Date(h.formed_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })} IST.</p>`;
   sheet.classList.remove("hidden");
   try {
-    const c = await api(`/api/chart?symbol=${encodeURIComponent(sym)}&category=${state.cat}`);
+    if (!h.chart) return;
+    const c = await getJSON(h.chart);
     drawChart($("#chart"), c, h, tfLabel[c.tf] || c.tf);
   } catch (e) { /* chart optional */ }
 }
@@ -173,10 +184,9 @@ document.querySelectorAll("[data-status]").forEach((b) => b.addEventListener("cl
   document.querySelectorAll("[data-status]").forEach((x) => x.classList.toggle("active", x.dataset.status === state.status)); render();
 }));
 $("#search").addEventListener("input", (e) => { state.q = e.target.value.trim().toLowerCase(); render(); });
-$("#refresh").addEventListener("click", async () => { $("#refresh").classList.add("spin"); await api("/api/refresh", { method: "POST" }).catch(() => {}); setTimeout(load, 1500); });
+$("#refresh").addEventListener("click", load);
 document.querySelectorAll(".sheet-backdrop").forEach((b) => b.addEventListener("click", () => $("#sheet").classList.add("hidden")));
-$("#token-save").addEventListener("click", () => { localStorage.token = $("#token-input").value.trim(); $("#login").classList.add("hidden"); state.meta = null; load(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
-setInterval(() => { if (!document.hidden) load(); }, 60000);
+setInterval(() => { if (!document.hidden) load(); }, 5 * 60000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 load();

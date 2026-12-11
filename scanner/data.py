@@ -1,60 +1,80 @@
-"""Candle providers: live (Fyers/Zerodha via algo.brokers) with caching + throttling,
-and a deterministic synthetic provider for demo mode."""
+"""Candle providers: Yahoo Finance (free, no API key) and a synthetic demo provider."""
 from __future__ import annotations
 
 import hashlib
-import threading
-import time
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
-from algo.models import IST, now_ist
-
-TTL_MIN = {15: 5, 60: 15, "D": 60}            # cache lifetime (minutes) per timeframe
-SPAN_DAYS = {15: 20, 60: 70, "D": 420}         # history to fetch per timeframe
-CHUNK_DAYS = {15: 90, 60: 90, "D": 360}        # Fyers: <=100 days intraday, <=366 daily per call
+IST = ZoneInfo("Asia/Kolkata")
+SPAN_DAYS = {15: 20, 60: 70, "D": 420}         # history used by the demo provider
 
 
-class LiveData:
-    def __init__(self, broker, min_interval: float = 0.35):
-        self.b = broker
-        self.min_interval = min_interval        # ~3 req/s, within Fyers' 10/s & 200/min limits
-        self._last_call = 0.0
-        self._lock = threading.Lock()
-        self._cache: dict[tuple, tuple[float, pd.DataFrame]] = {}
+def now_ist() -> datetime:
+    return datetime.now(IST)
+
+
+class YahooData:
+    """Free, keyless data from Yahoo Finance via the open-source `yfinance` library.
+    Downloads every symbol in one batch request per timeframe."""
+
+    INTERVAL = {15: "15m", 60: "60m", "D": "1d"}
+    PERIOD = {15: "1mo", 60: "3mo", "D": "2y"}      # Yahoo caps 15m history at 60 days
+
+    def __init__(self, universe: list[str], download=None):
+        self.universe = universe
+        self._download = download                    # injectable for tests
+        self._cache: dict[tuple, pd.DataFrame] = {}
+        self._loaded: set = set()
 
     def now(self) -> datetime:
         return now_ist()
 
-    def _throttled(self, fn, *a):
-        with self._lock:
-            wait = self.min_interval - (time.monotonic() - self._last_call)
-            if wait > 0:
-                time.sleep(wait)
+    @staticmethod
+    def to_yahoo(symbol: str) -> str:
+        exch, s = symbol.split(":", 1) if ":" in symbol else ("NSE", symbol)
+        return f"{s}.{'BO' if exch == 'BSE' else 'NS'}"
+
+    def _fetch(self, tf) -> None:
+        dl = self._download
+        if dl is None:
+            import yfinance as yf
+            dl = yf.download
+        ymap = {self.to_yahoo(s): s for s in self.universe}
+        raw = dl(tickers=list(ymap), period=self.PERIOD[tf], interval=self.INTERVAL[tf],
+                 group_by="ticker", auto_adjust=False, progress=False, threads=True)
+        for ysym, sym in ymap.items():
             try:
-                return fn(*a)
-            finally:
-                self._last_call = time.monotonic()
+                sub = raw[ysym] if isinstance(raw.columns, pd.MultiIndex) else raw
+            except KeyError:
+                continue
+            self._cache[(sym, tf)] = _clean(sub, tf)
+        self._loaded.add(tf)
 
     def candles(self, symbol: str, tf) -> pd.DataFrame:
-        key = (symbol, tf)
-        hit = self._cache.get(key)
-        if hit and time.time() - hit[0] < TTL_MIN[tf] * 60:
-            return hit[1]
-        end = self.now()
-        start = end - timedelta(days=SPAN_DAYS[tf])
-        parts, cur = [], start
-        while cur <= end:
-            nxt = min(cur + timedelta(days=CHUNK_DAYS[tf]), end)
-            parts.append(self._throttled(self.b.history, symbol, cur, nxt, tf))
-            cur = nxt + timedelta(days=1)
-        parts = [p for p in parts if not p.empty]
-        df = pd.concat(parts) if parts else pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
-        df = df[~df.index.duplicated(keep="last")].sort_index()
-        self._cache[key] = (time.time(), df)
+        if tf not in self._loaded:
+            self._fetch(tf)
+        df = self._cache.get((symbol, tf))
+        if df is None or df.empty:
+            raise LookupError(f"no {tf} data from Yahoo (check the symbol)")
         return df
+
+
+def _clean(sub: pd.DataFrame, tf) -> pd.DataFrame:
+    df = sub.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]].dropna(
+        subset=["open", "high", "low", "close"]).astype(float)
+    idx = pd.DatetimeIndex(df.index)
+    idx = idx.tz_localize(IST) if idx.tz is None else idx.tz_convert(IST)
+    df.index = idx
+    if tf != "D":
+        # keep only bars on the NSE grid (09:15 + k*tf); Yahoo sometimes adds a stray "live" row
+        mins = idx.hour * 60 + idx.minute - (9 * 60 + 15)
+        df = df[(mins >= 0) & (mins % tf == 0)]
+    else:
+        df.index = df.index.normalize()
+    return df[~df.index.duplicated(keep="last")].sort_index()
 
 
 class DemoData:

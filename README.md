@@ -1,10 +1,11 @@
-# Trading Tools — Zerodha + Fyers
+# Zone Scanner — free stock scanner app (+ optional algo tools)
 
 This repo has two parts:
 
 1. **Zone Scanner app** (`scanner/`): a mobile app that lists stocks sitting in or near
    **demand / supply zones**, grouped for **Intraday**, **BTST** and **Weekly** trades.
-2. **Algo trading system** (`algo/`): a backtester plus a paper/live order engine (further below).
+2. **Algo trading system** (`algo/`): optional and separate. A backtester plus a paper/live
+   order engine for Zerodha/Fyers. The scanner doesn't use it.
 
 ---
 
@@ -16,8 +17,16 @@ This repo has two parts:
 <img src="docs/screenshots/weekly.png" width="220">
 </p>
 
-A small Python server scans your stock list every 5 minutes during market hours, using
-Fyers (or Zerodha) candles. You open it on your phone as an app. Stocks are highlighted by category:
+**Free, no server, no broker account, no API key.** Prices come from Yahoo Finance via the
+open-source [`yfinance`](https://github.com/ranaroussi/yfinance) library. A free **GitHub Actions**
+job runs the scan every 15 minutes during market hours and publishes the results and the app to
+free **GitHub Pages**. You open that page on your phone and add it to your home screen.
+
+```
+GitHub Actions (every 15 min)  ──▶  Yahoo Finance (free)  ──▶  zone scan  ──▶  GitHub Pages  ──▶  📱 your phone
+```
+
+Stocks are highlighted by category:
 
 | Section | Meaning |
 |---|---|
@@ -49,34 +58,42 @@ to open a chart with the zones drawn on it.
 
 All the thresholds are in `ZoneParams` and `CATEGORIES` (`scanner/scan.py`), so you can tune them.
 
-### Run it
+### One-time setup (about 5 minutes)
+
+1. **Merge this branch into `master`.** GitHub only runs scheduled workflows from the default branch.
+2. In the repo, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
+3. Go to **Actions → Zone scanner → Run workflow** to run the first scan now.
+4. When it finishes, open **`https://<your-github-username>.github.io/devtest/`** on your phone:
+   * **Android (Chrome):** menu ⋮ → *Add to Home screen*
+   * **iPhone (Safari):** Share → *Add to Home Screen*
+
+After that it updates by itself every 15 minutes, 09:30–15:15 IST, plus once at 16:05 after the close.
+Public repos get GitHub Actions minutes free.
+
+**Your own stock list:** copy `scanner/watchlist.example.txt` to `scanner/watchlist.txt`, edit it and push.
+Use NSE symbols (`RELIANCE`) or `BSE:` for BSE. The default list is NIFTY 50.
+
+### Good to know
+
+* **Delays:** Yahoo data for NSE can lag the live market by a few minutes, and GitHub can start scheduled
+  runs 5–20 minutes late at busy times. The app shows **"Delayed"** when results are older than
+  40 minutes during market hours. That's fine for Weekly and BTST (check BTST after 2:45 PM). For fast
+  intraday entries, confirm on your broker's live chart.
+* **Unofficial API:** Yahoo's endpoint is free but unofficial, so it can change or rate-limit. If a whole
+  scan fails, nothing is published and the last good results stay up.
+* **Inactivity:** GitHub pauses scheduled workflows after 60 days with no commits. Re-enable it from the
+  Actions tab if that happens.
+* **Public data:** the app URL is public (like the repo), but it only contains scan results.
+
+### Run it on your PC (optional)
 
 ```bash
-pip install -r requirements.txt
-python -m scanner serve --demo           # try it now with synthetic data (no login)
+pip install -r scanner/requirements.txt
+python -m scanner scan btst                 # print a scan in the terminal
+python -m scanner build --out site          # build the app with live data
+python -m http.server -d site 8000          # open http://localhost:8000
+python -m scanner build --demo --out site   # synthetic data, works offline
 ```
-Open `http://localhost:8000` (or `http://<your-PC-IP>:8000` from your phone on the same Wi-Fi).
-
-With real data:
-```bash
-cp .env.example .env                     # Fyers keys + SCANNER_TOKEN
-python -m algo login fyers               # once each morning (token expires daily)
-python -m scanner serve                  # app + auto-scan every 5 min in market hours
-python -m scanner scan btst              # or print one scan in the terminal
-```
-To scan your own stocks, copy `scanner/watchlist.example.txt` to `scanner/watchlist.txt`.
-The default list is NIFTY 50. The first scan of 50 stocks takes about a minute because of API rate limits.
-After that, results are cached.
-
-### Put it on your phone
-
-* **Android (Chrome):** open the URL, then menu ⋮ → *Add to Home screen*.
-* **iPhone (Safari):** open the URL, then Share → *Add to Home Screen*.
-
-It opens full-screen like a normal app. To use it **away from home Wi-Fi**, run the server on a
-small cloud VPS or on your PC with [Tailscale](https://tailscale.com) (free), and set
-`SCANNER_TOKEN` so only you can open it. A VPS with a static IP also covers the static-IP
-requirement if you later place orders through the API.
 
 > Zones are a screening aid, not advice. Confirm on the chart and always use a stop-loss.
 
