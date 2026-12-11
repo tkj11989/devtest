@@ -54,8 +54,12 @@ for your capital per trade (₹10,000 by default). Tap a card to open a chart wi
 ### How zones are detected (`scanner/zones.py`)
 
 * **Base** = 1–2 candles with body ≤ 50% of their range (price paused). Longer consolidations are ignored.
-* **Leg-out** = a candle with body ≥ 60% of its range and range ≥ 1.2× ATR that closes beyond the base,
-  on **volume ≥ 1.2× the average of the previous 20 candles**. A breakout without volume is ignored.
+* **Leg-out** = either one **explosive** candle (body ≥ 60% of its range, range ≥ 1.2× ATR) or a **run of 2+
+  consecutive green (red for supply) candles, each with body ≥ 60%** of its range (up to 5 candles), on
+  **volume ≥ 1.2× the average of the previous 20 candles**.
+* **Structure break:** the leg-out must **close above the previous swing high** (demand) or below the previous swing
+  low (supply). A swing high is the highest candle of 2 on each side, confirmed before the base; if there is none above
+  the base in the last 100 candles, the leg must make a new 100-candle high. No break, no zone.
 * Rally out of the base gives a **demand** zone (DBR / RBR). A drop out of the base gives a
   **supply** zone (RBD / DBD).
 * Demand zone = highest base body (proximal) down to the lowest low (distal). Supply is the mirror.

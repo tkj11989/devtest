@@ -148,6 +148,7 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
             "distance_pct": round((price - z.proximal) / price * 100, 2),
             "tests": z.tests, "prior_tests": prior, "freshness": "fresh" if prior == 0 else "single",
             "action": action, "base_count": z.base_count, "leg_strength": round(z.leg_strength, 2),
+            "leg_count": z.leg_count, "bos_level": round(z.bos_level, 2) if z.bos_level is not None else None,
             "score": z.score, "trend": htf_trend, "formed_at": z.formed_at.isoformat(),
             "entry": round(entry, 2), "stop": round(stop, 2),
             "target": round(target, 2) if target else None, "rr": rr, "badges": badges,
@@ -205,7 +206,7 @@ def _chart(symbol: str, ctx: dict, zones: list | None = None) -> dict:
                     for t, r in df.iterrows()],
         "vwap": [None if pd.isna(v) else round(float(v), 2) for v in ctx["vwap"]],
         "zones": [{"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
-                   "start": max(0, z.formed_idx - z.base_count - off), "tests": z.tests,
+                   "start": max(0, z.formed_idx - z.leg_count + 1 - z.base_count - off), "tests": z.tests,
                    "score": z.score} for z in zones],
     }
 

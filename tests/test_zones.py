@@ -211,3 +211,39 @@ def test_yahoo_parsing_and_batching():
     assert (d.index == d.index.normalize()).all()
     with pytest.raises(LookupError):
         yd.candles("BSE:BAD", 15)
+
+
+def _dbr_leg(leg):
+    rows = noise(30)                                       # swing highs at 100.5
+    rows += [(100, 100.2, 97.0, 97.2)]                     # leg-in: drop
+    rows += [(97.2, 97.8, 96.8, 97.4)]                     # base
+    rows += leg
+    rows += noise(6, 103)                                  # price stays above the zone
+    return [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
+
+
+def _run(n, start=97.4, step=0.9):
+    """n consecutive green candles, body 0.9 of range 1.1 (strong body, NOT explosive on their own)."""
+    out = []
+    for i in range(n):
+        o = start + i * step
+        out.append((o, o + step + 0.1, o - 0.1, o + step, 3000 if i == 0 else 1000))
+    return out
+
+
+def test_leg_out_run_of_strong_candles_breaking_previous_high():
+    z = _dbr_leg(_run(4))                                  # 97.4 -> 101.0 closes above the 100.5 swing high
+    assert len(z) == 1
+    assert z[0].leg_count == 4 and z[0].bos_level == pytest.approx(100.5)
+
+
+def test_leg_out_must_break_previous_high():
+    assert _dbr_leg(_run(2)) == []                         # strong run, but stops at 99.2 < 100.5
+    explosive = [(97.4, 99.6, 97.3, 99.5, 3000)]           # explosive candle that fails to cut the high
+    assert _dbr_leg(explosive) == []
+
+
+def test_leg_out_single_candle_must_be_explosive():
+    assert _dbr_leg([(97.4, 101.0, 97.3, 100.9, 3000)])    # explosive and breaks 100.5
+    weak = [(100.0, 100.9, 99.9, 100.8, 3000)]             # gap-up small candle: strong body, breaks 100.5, not explosive
+    assert _dbr_leg(weak) == []
