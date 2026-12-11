@@ -83,8 +83,10 @@ def signals(store: dict, universe: list[str], days: list, cfg: dict | None = Non
 
 
 def simulate(sigs: list[dict], store: dict, per_trade: float = 10000.0, slippage_pct: float = 0.05,
-             brokerage_flat: float = 20.0, brokerage_pct: float = 0.03, square_off: str = "15:15") -> list[dict]:
-    """Enter at the next candle's open (+slippage); exit at stop / Target 1 / square-off candle close."""
+             brokerage_flat: float = 20.0, brokerage_pct: float = 0.03, square_off: str = "15:15",
+             sl_pct: float | None = None, target_pct: float | None = None) -> list[dict]:
+    """Enter at the next candle's open (+slippage); exit at stop / Target 1 / square-off candle close.
+    sl_pct / target_pct replace the engine's stop / Target 1 with a fixed % from the fill price."""
     trades = []
     sq = datetime.strptime(square_off, "%H:%M").time()
     for s in sigs:
@@ -103,6 +105,11 @@ def simulate(sigs: list[dict], store: dict, per_trade: float = 10000.0, slippage
         qty = int(per_trade // entry)
         if qty < 1:
             continue
+        sgn = 1 if long else -1
+        if sl_pct:
+            s = {**s, "stop": entry * (1 - sgn * sl_pct / 100)}
+        if target_pct:
+            s = {**s, "target1": entry * (1 + sgn * target_pct / 100)}
         exit_px, why, exit_t = None, None, None
         for ts, b in after.iterrows():
             hit_stop = b.low <= s["stop"] if long else b.high >= s["stop"]
