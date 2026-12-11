@@ -70,3 +70,38 @@ canvas{width:100%;height:280px;display:block;margin:10px 0;background:var(--bg);
 .kv span{color:var(--muted)}
 .primary{width:100%;margin-top:12px;padding:12px;border-radius:10px;background:var(--text);color:var(--bg);font-weight:650}
 @media (min-width:720px){main,.controls,.tabs{max-width:720px;margin-left:auto;margin-right:auto}.sheet-body{max-width:720px;margin:0 auto}}
+/* ---- Signals (intraday validation) ---- */
+.small{font-size:12px}.amber{color:var(--amber)}
+.mstrip{background:var(--panel);border-radius:14px;padding:10px 12px;margin:8px 0}
+.mlabel{font-weight:700;font-size:15px}.mlabel.up{color:var(--green)}.mlabel.down{color:var(--red)}
+.warnline{font-size:12px;color:var(--amber);margin-top:6px}
+.sigbar{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--muted);margin:6px 0}
+.card.sig{cursor:pointer}
+.card.sig.buy{--c:var(--green)}.card.sig.sell{--c:var(--red)}.card.sig.none{--c:var(--line)}
+.row.sub{margin-top:2px;font-size:13px}
+.dec{font-size:12px;font-weight:750;padding:3px 9px;border-radius:7px;letter-spacing:.3px}
+.dec.buy{background:var(--green);color:#06140e}.dec.sell{background:var(--red);color:#1a0608}.dec.none{background:var(--panel2);color:var(--muted)}
+.dec.big{font-size:14px;padding:5px 12px}
+.pills{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.pill{font-size:10.5px;font-weight:650;padding:2px 6px;border-radius:5px;letter-spacing:.2px}
+.pill.pass{background:var(--green-bg);color:var(--green)}.pill.fail{background:var(--red-bg);color:var(--red)}
+.pill.warn{background:rgba(242,184,75,.14);color:var(--amber)}.pill.unavailable{background:rgba(139,152,165,.16);color:var(--muted)}
+.pill.na{background:transparent;color:var(--muted);border:1px solid var(--line)}
+.plan.five{grid-template-columns:repeat(5,1fr)}
+.qtyline{font-size:12.5px;margin-top:6px;font-variant-numeric:tabular-nums}
+.why{font-size:12.5px;color:var(--red);margin-top:7px;line-height:1.35}
+.scorebox{background:var(--bg);border-radius:12px;padding:10px 12px;margin:10px 0}
+.bars{display:grid;gap:5px;margin-top:8px;font-size:12px}
+.bars div{display:grid;grid-template-columns:84px 1fr 52px;align-items:center;gap:8px}
+.bars span{color:var(--muted)}.bars b{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.bars i{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden}.bars em{display:block;height:100%;background:var(--blue)}
+.sheet h3{font-size:15px;margin:18px 0 6px}
+.cgroup{margin-bottom:10px}.ctitle{font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);margin:10px 0 4px}
+.check{display:grid;grid-template-columns:84px 1fr;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid var(--line)}
+.check .pill{justify-self:start;align-self:start;margin-top:1px}
+.check .muted{font-size:12px;margin-top:1px}
+.mand{font-size:10px;color:var(--amber);border:1px solid rgba(242,184,75,.4);border-radius:4px;padding:0 4px;margin-left:4px}
+.report{font-size:13.5px}.report h4{margin:12px 0 4px;font-size:13px;color:var(--muted)}.report ul{margin:0;padding-left:18px}.report p{margin:0}
+.form{display:grid;gap:8px;margin-top:10px}
+.field span{font-size:12.5px;color:var(--muted)}
+.disclaimer{margin-top:16px}

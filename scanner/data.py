@@ -34,6 +34,8 @@ class YahooData:
 
     @staticmethod
     def to_yahoo(symbol: str) -> str:
+        if symbol.startswith("YF:"):              # raw Yahoo ticker, e.g. YF:^NSEI
+            return symbol[3:]
         exch, s = symbol.split(":", 1) if ":" in symbol else ("NSE", symbol)
         return f"{s}.{'BO' if exch == 'BSE' else 'NS'}"
 
