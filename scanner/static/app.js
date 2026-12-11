@@ -34,6 +34,10 @@ async function load() {
     const [meta, ...res] = await Promise.all([getJSON("data/meta.json"), ...cats.map((c) => getJSON(`data/${c}.json`))]);
     state.meta = meta;
     try { window.Signals.set(await getJSON("data/signals.json")); } catch (e) { /* published from the next scan */ }
+    try {
+      const bt = await getJSON("data/btst_backtest.json").catch(() => null);
+      window.Btst.set(await getJSON("data/btst_signals.json"), bt);
+    } catch (e) { /* published from the next scan */ }
     $("#demo").classList.toggle("hidden", !meta.demo);
     res.forEach((r, i) => (state.data[cats[i]] = r));
     render();
@@ -51,11 +55,16 @@ function render() {
     const n = state.data[c]?.hits?.length;
     $(`#n-${c}`).textContent = n ? n : "";
   }
+  const btstValidated = (localStorage.btstView || "validated") === "validated";
+  if (btstValidated) { const nb = window.Btst.count(); $("#n-btst").textContent = nb ? nb : ""; }
+  $("#btst-switch").classList.toggle("hidden", state.cat !== "btst");
+  document.querySelectorAll("[data-bview]").forEach((b) => b.classList.toggle("active", b.dataset.bview === (localStorage.btstView || "validated")));
   const ns = window.Signals.count();
   $("#n-signals").textContent = ns ? ns : "";
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.cat === state.cat));
-  $(".controls").classList.toggle("hidden", state.cat === "signals");
+  $(".controls").classList.toggle("hidden", state.cat === "signals" || (state.cat === "btst" && btstValidated));
   if (state.cat === "signals") return window.Signals.render();
+  if (state.cat === "btst" && btstValidated) return window.Btst.render();
   if (!d) return;
   $("#hint").textContent = `${d.hint} · ${d.scanned} stocks scanned`;
   const t = d.updated_at ? new Date(d.updated_at) : null;
@@ -213,6 +222,9 @@ document.querySelectorAll("[data-flag]").forEach((b) => b.addEventListener("clic
 document.querySelectorAll("[data-status]").forEach((b) => b.addEventListener("click", () => {
   state.status = state.status === b.dataset.status ? null : b.dataset.status;
   document.querySelectorAll("[data-status]").forEach((x) => x.classList.toggle("active", x.dataset.status === state.status)); render();
+}));
+document.querySelectorAll("[data-bview]").forEach((b) => b.addEventListener("click", () => {
+  localStorage.btstView = b.dataset.bview; render(); window.scrollTo(0, 0);
 }));
 $("#search").addEventListener("input", (e) => { state.q = e.target.value.trim().toLowerCase(); render(); });
 $("#refresh").addEventListener("click", load);

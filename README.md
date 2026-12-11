@@ -142,6 +142,83 @@ python -m scanner validate --symbol NSE:INFY  # full checklist + report for one 
 
 Tune thresholds in `scanner/intraday_config.json` (any key from `scanner/intraday/config.py`).
 
+### BTST Trade Validation (BTST tab → "Validated BTST")
+
+A separate engine (`scanner/btst/`) for Buy Today, Sell Tomorrow. The old BTST demand-zone list is still there
+under **"Demand zones"**. Each scan checks every stock and publishes **BUY**, **WATCHLIST** or **NO TRADE**.
+
+**Mandatory: any failure means NO TRADE, whatever the score**
+- price ≥ ₹50; average turnover ≥ ₹50 cr;
+- normal EQ series (from the NSE bhavcopy);
+- no move above 8% (abnormal / near circuit);
+- fresh data;
+- market not Strong Bearish;
+- a daily uptrend (price > EMA50, EMA20 > EMA50, Supertrend up), or a validated reversal at support on 1.5× volume;
+- not over-extended (≤ 3 ATR above EMA20, RSI ≤ 80);
+- no upper-wick rejection, abnormal gap-up or exhaustion candle;
+- not a weak stock in a weak sector;
+- a defined stop-loss (0.4–1.2 daily ATR);
+- R:R ≥ 1:2 with targets set at resistance or 1.5–2.5 ATR;
+- no strong resistance within 1R;
+- overnight risk not Extreme;
+- quantity ≥ 1;
+- your account limits.
+
+**Confirmations: if one is pending, the most you get is WATCHLIST**
+- a confirmed setup: resistance breakout with candle-close confirmation, flag breakout, base breakout, breakout retest, EMA20 pullback, support bounce, or VWAP reclaim;
+- price holding in the top 40% of the day's range;
+- relative volume ≥ 1.2× and daily technicals ≥ 60% favourable;
+- delivery data available and not "price up on falling delivery";
+- market not Bearish;
+- overnight risk not High;
+- the **14:30–15:20 IST** entry window.
+
+**Score.** Market 10, technicals 15, price action 15, delivery & volume 20, sector RS 10, S/R 10, institutional 5,
+overnight 15. Unavailable data earns 0, and the app shows *data completeness*. 90+ excellent, 80–89 strong
+(**BUY needs 80+**), 70–79 moderate, 60–69 weak (WATCHLIST), < 60 reject.
+
+**Overnight risk** (Low / Moderate / High / Extreme) looks at:
+- India VIX level and change;
+- US futures, Asian markets and the last US session;
+- RBI / Budget / Fed dates from `scanner/events.json`;
+- results within the next session (Extreme) and ex-dividend tomorrow;
+- weekends;
+- whether the stock's 95th-percentile overnight gap-down is bigger than the stop.
+
+**Sizing** risks 0.5–1% of capital, sized against the bigger of the stop distance and a 95th-percentile gap-down.
+Concentration is capped at 25% per position and 60% total overnight exposure.
+
+**Data sources**
+- Yahoo: prices, indices, sectors, VIX, global, results and ex-dividend dates.
+- NSE security-wise delivery archive. This is published in the evening, so only *previous* sessions' delivery is used.
+- NSE FII/DII, bulk/block deals and option chain (best effort).
+- Anything NSE blocks shows **UNAVAILABLE** and scores 0. Futures OI, promoter disclosures, news and ASM/GSM lists
+  have no free reliable feed and are not checked.
+
+**On your phone**
+- **⚙ Account**: capital, risk, limits and brokerage. Every signal is re-sized and re-checked against these.
+- **Record this BTST trade** saves the entry, quantity, stop, targets and validation report on the phone.
+- *My BTST trades* tracks Day 1 → overnight → Day 2. It shows gap-up / gap-down guidance (a gap-up is not automatic
+  profit-booking; a gap through the stop means exit near the open), stop approaching, targets, below VWAP, exit time
+  and R:R recalculation. **Record exit** computes net P&L after costs.
+- Alerts list new candidates, score jumps, confirmed breakouts, delivery confirmation, entry opportunities and
+  overnight-risk increases. Browser notifications work only while the app is open.
+
+**Backtest** (`python -m scanner btst-backtest`, also published weekly in the app)
+- Runs the same engine on 1, 3 and 5 years of daily data.
+- Net of brokerage, STT, exchange, SEBI, GST, stamp duty and slippage.
+- Point-in-time features; gap-aware exits at the open.
+- Limitations are listed with the results: survivorship bias (today's NIFTY 50), and no historical delivery or
+  F&O data, so setups are ranked on the score re-scaled over the available data.
+
+```bash
+python -m scanner btst                       # live BTST checklist summary
+python -m scanner btst --symbol NSE:INFY     # full checklist + report
+python -m scanner btst-backtest --years 1 3 5
+```
+
+Tune thresholds and costs in `scanner/btst_config.json` (keys from `scanner/btst/config.py`).
+
 ### Run it on your PC (optional)
 
 ```bash
