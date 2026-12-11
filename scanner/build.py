@@ -45,6 +45,12 @@ def build_site(scanner: Scanner, out: Path, demo: bool) -> dict:
     summary["signals"] = _build_signals(scanner, data_dir, demo)
     summary["btst"] = _build_btst(scanner, data_dir, demo)
     summary["stocks"] = _build_stocks(scanner, data_dir, demo)
+    if not demo:
+        try:
+            from .nse_probe import probe
+            summary["nse"] = probe()
+        except Exception as e:  # noqa: BLE001 - diagnostics must never break the build
+            log.warning("NSE probe failed: %s", e)
     (data_dir / "meta.json").write_text(json.dumps(summary))
     (out / ".nojekyll").touch()
     return summary
