@@ -6,12 +6,14 @@ import pytest
 
 from scanner.data import IST, DemoData, YahooData, completed
 from scanner.scan import _status, analyse
-from scanner.zones import Zone, detect_zones, score_zone
+from scanner.zones import Zone, absorption, detect_zones, score_zone, session_vwap, vwap_relation
 
 
 def bars(rows, start="2026-12-01 09:15", freq="15min"):
+    """rows: (o, h, l, c) or (o, h, l, c, volume); volume defaults to 1000."""
+    rows = [tuple(r) + (1000.0,) if len(r) == 4 else tuple(r) for r in rows]
     idx = pd.date_range(start, periods=len(rows), freq=freq, tz="Asia/Kolkata")
-    return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx).assign(volume=1000.0)
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close", "volume"], index=idx)
 
 
 def noise(n, px=100.0):
@@ -23,7 +25,7 @@ def test_drop_base_rally_demand_zone():
     rows = noise(30)
     rows += [(100, 100.2, 97.0, 97.2)]                     # leg-in: drop
     rows += [(97.2, 97.8, 96.8, 97.4), (97.4, 97.9, 96.9, 97.3)]   # base
-    rows += [(97.3, 101.6, 97.1, 101.5)]                   # leg-out: rally
+    rows += [(97.3, 101.6, 97.1, 101.5, 3000)]                   # leg-out: rally
     rows += noise(10, 102)
     zones = detect_zones(bars(rows))
     d = [z for z in zones if z.kind == "demand"]
@@ -39,7 +41,7 @@ def _dbr_with_base(n_base):
     rows = noise(30)
     rows += [(100, 100.2, 97.0, 97.2)]                                   # leg-in: drop
     rows += [(97.2, 97.8, 96.8, 97.4) if i % 2 else (97.4, 97.9, 96.9, 97.3) for i in range(n_base)]
-    rows += [(97.3, 101.6, 97.1, 101.5)]                                 # leg-out: rally
+    rows += [(97.3, 101.6, 97.1, 101.5, 3000)]                                 # leg-out: rally
     rows += noise(10, 102)
     return [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
 
@@ -53,7 +55,7 @@ def test_rally_base_drop_supply_and_test_count():
     rows = noise(30)
     rows += [(100, 103, 99.9, 102.9)]                      # leg-in rally
     rows += [(102.9, 103.3, 102.5, 102.7)]                 # base
-    rows += [(102.7, 102.8, 98.6, 98.7)]                   # leg-out drop
+    rows += [(102.7, 102.8, 98.6, 98.7, 3000)]                   # leg-out drop
     rows += [(98.7, 99.5, 98.5, 99.0)] * 3
     rows += [(99.0, 102.8, 98.9, 101.0)]                   # rallies into zone: test 1
     rows += [(101.0, 101.2, 99.0, 99.2)] * 3
@@ -64,7 +66,7 @@ def test_rally_base_drop_supply_and_test_count():
 
 def _supply_with_tests(n):
     rows = noise(30)
-    rows += [(100, 103, 99.9, 102.9), (102.9, 103.3, 102.5, 102.7), (102.7, 102.8, 98.6, 98.7)]
+    rows += [(100, 103, 99.9, 102.9), (102.9, 103.3, 102.5, 102.7), (102.7, 102.8, 98.6, 98.7, 3000)]
     for _ in range(n):
         rows += [(98.7, 99.5, 98.5, 99.0)] * 2
         rows += [(99.0, 102.8, 98.9, 101.0)]                # into the zone: one test
@@ -77,9 +79,38 @@ def test_max_two_tests():
     assert _supply_with_tests(3) == []                      # third test: zone exhausted
 
 
+def test_leg_out_needs_volume():
+    rows = noise(30)
+    rows += [(100, 100.2, 97.0, 97.2), (97.2, 97.8, 96.8, 97.4), (97.3, 101.6, 97.1, 101.5, 1000)]
+    rows += noise(10, 102)
+    assert not [z for z in detect_zones(bars(rows)) if z.kind == "demand"]   # 1.0x avg volume
+    rows[32] = (97.3, 101.6, 97.1, 101.5, 2400)
+    z = [z for z in detect_zones(bars(rows)) if z.kind == "demand"][0]
+    assert z.leg_volume == pytest.approx(2.4)
+
+
+def test_vwap_and_absorption():
+    df = bars([(100, 101, 99, 100, 1000), (100, 103, 99, 102, 3000)], freq="15min")
+    vw = session_vwap(df)
+    assert vw.iloc[-1] == pytest.approx((100 * 1000 + (103 + 99 + 102) / 3 * 3000) / 4000)
+    nxt = bars([(50, 51, 49, 50, 500)], start="2026-12-02 09:15")
+    assert session_vwap(pd.concat([df, nxt])).iloc[-1] == pytest.approx(50)   # resets daily
+
+    z = Zone("demand", "DBR", 100.0, 98.0, pd.Timestamp("2026-12-01", tz=IST), 0, 1, 2.0)
+    assert vwap_relation(z, 101, 99.5) == "zone"
+    assert vwap_relation(z, 103, 101) == "with"
+    assert vwap_relation(z, 99, 101) == "against"
+    assert vwap_relation(z, 99, None) is None
+
+    rows = noise(25) + [(99.5, 99.9, 99.3, 99.6, 5000)]                     # huge volume, tiny candle
+    assert absorption(bars(rows), z, a=1.0)
+    rows[-1] = (99.5, 99.9, 99.3, 99.6, 1000)
+    assert not absorption(bars(rows), z, a=1.0)
+
+
 def test_broken_zone_dropped():
     rows = noise(30)
-    rows += [(100, 100.2, 97.0, 97.2), (97.2, 97.8, 96.8, 97.4), (97.3, 101.6, 97.1, 101.5)]
+    rows += [(100, 100.2, 97.0, 97.2), (97.2, 97.8, 96.8, 97.4), (97.3, 101.6, 97.1, 101.5, 3000)]
     rows += [(101.5, 101.6, 95.0, 95.5)]                   # closes below distal -> broken
     rows += noise(5, 95)
     assert not [z for z in detect_zones(bars(rows)) if z.kind == "demand" and z.distal > 96]
@@ -94,6 +125,11 @@ def test_status_and_score():
     z.tests, z.last_test_idx = 1, 48
     assert _status(z, 101.2, 1.0, 50, 1.0) == "bouncing"
     assert score_zone(z, "up") > score_zone(z, "down")
+    assert score_zone(z, "up", "with") > score_zone(z, "up", "against")
+    z.leg_volume = 3.0
+    hi = score_zone(z, "up")
+    z.leg_volume = 1.2
+    assert hi > score_zone(z, "up")
 
 
 def test_completed_drops_forming_candle():
@@ -115,8 +151,10 @@ def test_demo_scan_end_to_end():
                     assert h["stop"] < h["zone_bottom"] <= h["zone_top"]
                 else:
                     assert h["stop"] > h["zone_top"]
+                assert h["rr"] is None or h["rr"] < 15     # min-risk floor prevents absurd R:R
                 if cat == "btst":
                     assert h["kind"] == "demand" and "Strong close" in h["badges"]
+                    assert h["vwap_rel"] != "against"
 
 
 def fake_yahoo(calls):

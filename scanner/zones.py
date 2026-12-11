@@ -29,6 +29,8 @@ class ZoneParams:
     max_base: int = 3               # max base candles; longer consolidations are rejected
     max_height_atr: float = 1.8     # skip zones taller than this (too vague)
     max_tests: int = 2              # drop zones price has returned to more than this many times
+    min_leg_volume: float = 1.2     # leg-out volume >= 1.2 x avg of prior 20 candles (0 = off)
+    volume_lookback: int = 20
     atr_period: int = 14
 
 
@@ -42,6 +44,7 @@ class Zone:
     formed_idx: int
     base_count: int
     leg_strength: float      # leg-out range / ATR
+    leg_volume: float | None = None   # leg-out volume / avg volume (None if no volume data)
     tests: int = 0
     last_test_idx: int = -1
     broken: bool = False
@@ -81,6 +84,8 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
         ratio = np.where(rng > 0, body / rng, 0)
     is_base = (ratio <= p.base_body_ratio) & (rng > 0)
     is_leg = (ratio >= p.leg_body_ratio) & (rng >= p.leg_atr_mult * a)
+    vol = df["volume"].to_numpy(float)
+    avg_vol = df["volume"].rolling(p.volume_lookback, min_periods=5).mean().shift(1).to_numpy()
 
     zones: list[Zone] = []
     n = len(df)
@@ -111,7 +116,10 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
         height = abs(prox - dist)
         if height <= 0 or height > p.max_height_atr * a[k]:
             continue
-        z = Zone(kind, pattern, float(prox), float(dist), df.index[k], k, nb, float(rng[k] / a[k]))
+        lv = float(vol[k] / avg_vol[k]) if avg_vol[k] and avg_vol[k] > 0 else None
+        if p.min_leg_volume and lv is not None and lv < p.min_leg_volume:
+            continue                            # breakout without volume: not institutional
+        z = Zone(kind, pattern, float(prox), float(dist), df.index[k], k, nb, float(rng[k] / a[k]), lv)
         _walk_forward(z, h, l, c)
         if not z.broken and z.tests <= p.max_tests:   # filter before dedupe so a worn-out
             zones.append(z)                             # zone can't hide a valid older one
@@ -162,12 +170,55 @@ def trend(df: pd.DataFrame, span: int = 20) -> str:
     return "neutral"
 
 
-def score_zone(z: Zone, htf_trend: str) -> float:
-    s = min(z.leg_strength, 3.0) / 3.0 * 30                       # explosiveness  (30)
-    s += {0: 25, 1: 12}.get(z.tests, 0)                           # freshness      (25)
-    s += {1: 15, 2: 12}.get(z.base_count, 8)                      # less time at level = stronger (15)
-    s += 10 if z.pattern in ("DBR", "RBD") else 7                 # reversal > continuation (10)
+def session_vwap(df: pd.DataFrame) -> pd.Series:
+    """Intraday VWAP that resets every trading day."""
+    tp = (df["high"] + df["low"] + df["close"]) / 3
+    day = df.index.normalize()
+    pv = (tp * df["volume"]).groupby(day).cumsum()
+    v = df["volume"].groupby(day).cumsum()
+    return (pv / v.replace(0, np.nan)).ffill()
+
+
+def rolling_vwap(df: pd.DataFrame, n: int = 20) -> pd.Series:
+    """VWAP over the last n candles (used on daily candles for swing trades)."""
+    tp = (df["high"] + df["low"] + df["close"]) / 3
+    pv = (tp * df["volume"]).rolling(n, min_periods=1).sum()
+    v = df["volume"].rolling(n, min_periods=1).sum()
+    return (pv / v.replace(0, np.nan)).ffill()
+
+
+def vwap_relation(z: Zone, price: float, vwap: float | None) -> str | None:
+    """'with' = VWAP supports the trade, 'zone' = VWAP inside the zone, 'against', or None."""
+    if vwap is None or not np.isfinite(vwap):
+        return None
+    if z.bottom <= vwap <= z.top:
+        return "zone"
+    if z.kind == "demand":
+        return "with" if price >= vwap else "against"
+    return "with" if price <= vwap else "against"
+
+
+def absorption(df: pd.DataFrame, z: Zone, a: float, bars: int = 3, lookback: int = 20) -> bool:
+    """Heavy volume (>= 2x avg) on a small candle (<= 0.7 ATR) inside the zone in the last
+    few candles: big orders soaking up the opposite side."""
+    if len(df) < lookback + bars or df["volume"].iloc[-lookback:].sum() == 0:
+        return False
+    avg = df["volume"].iloc[-(lookback + bars):-bars].mean()
+    for _, r in df.iloc[-bars:].iterrows():
+        inside = r["low"] <= z.top and r["high"] >= z.bottom
+        if inside and avg > 0 and r["volume"] >= 2 * avg and (r["high"] - r["low"]) <= 0.7 * a:
+            return True
+    return False
+
+
+def score_zone(z: Zone, htf_trend: str, vwap_rel: str | None = None) -> float:
+    s = min(z.leg_strength, 3.0) / 3.0 * 20                       # explosiveness      (20)
+    s += {0: 20, 1: 10}.get(z.tests, 0)                           # freshness          (20)
+    s += {1: 10, 2: 8}.get(z.base_count, 5)                       # time at level      (10)
+    s += 5 if z.pattern in ("DBR", "RBD") else 3                  # reversal pattern   (5)
     aligned = (z.kind == "demand" and htf_trend == "up") or (z.kind == "supply" and htf_trend == "down")
     against = (z.kind == "demand" and htf_trend == "down") or (z.kind == "supply" and htf_trend == "up")
-    s += 20 if aligned else 0 if against else 10                  # trend alignment (20)
+    s += 15 if aligned else 0 if against else 7                   # HTF trend          (15)
+    s += 7 if z.leg_volume is None else min(z.leg_volume, 3.0) / 3.0 * 15   # leg-out volume (15)
+    s += {"with": 15, "zone": 15, "against": 0}.get(vwap_rel, 7)  # VWAP               (15)
     return round(s, 1)

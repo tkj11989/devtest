@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const state = { cat: localStorage.cat || "intraday", side: "all", status: null, q: "", data: {}, meta: null };
+const state = { cat: localStorage.cat || "intraday", side: "all", status: null, flags: new Set(), q: "", data: {}, meta: null };
 const SECTIONS = [
   ["in_zone", "demand", "In Demand Zone"],
   ["in_zone", "supply", "In Supply Zone"],
@@ -64,6 +64,7 @@ function render() {
   let hits = d.hits.filter((h) =>
     (state.side === "all" || h.kind === state.side) &&
     (!state.status || h.status === state.status) &&
+    [...state.flags].every((f) => h[f]) &&
     (!state.q || h.ticker.toLowerCase().includes(state.q)));
 
   let html = "";
@@ -86,7 +87,9 @@ function card(h) {
     <span class="tag">${STATUS_LABEL[h.status]} ${h.kind.toUpperCase()} ZONE · ${h.pattern}</span>
     <div class="meta"><span>Zone <b>${fmt(h.zone_bottom)} – ${fmt(h.zone_top)}</b></span>
       <span>${h.status === "in_zone" ? "Inside" : `${fmt(Math.abs(h.distance_pct))}% away`}</span>
-      <span>${h.tests === 0 ? "Untested" : `Tested ${h.tests}x`}</span></div>
+      <span>${h.tests === 0 ? "Untested" : `Tested ${h.tests}x`}</span>
+      ${h.vwap ? `<span>VWAP <b class="${h.vwap_ok ? "up" : "down"}">${fmt(h.vwap)}</b></span>` : ""}
+      ${h.leg_volume ? `<span>Leg vol <b class="${h.leg_volume >= 1.5 ? "up" : ""}">${h.leg_volume}×</b></span>` : ""}</div>
     ${h.badges.length ? `<div class="badges">${h.badges.map((b) => `<span class="badge">${esc(b)}</span>`).join("")}</div>` : ""}
     <div class="plan"><div>Entry<b>${fmt(h.entry)}</b></div><div>Stop<b>${fmt(h.stop)}</b></div>
       <div>Target<b>${fmt(h.target)}</b></div><div>R:R<b>${h.rr ?? "–"}</b></div></div>
@@ -114,8 +117,12 @@ async function openDetail(sym) {
       <div><span>Base candles</span><b>${h.base_count}</b></div>
       <div><span>Trend</span><b>${h.trend}</b></div>
       <div><span>Day volume</span><b>${h.vol_ratio}× avg</b></div>
+      <div><span>VWAP</span><b class="${h.vwap_ok ? "up" : "down"}">${fmt(h.vwap)}</b></div>
+      <div><span>Price vs VWAP</span><b>${{ with: h.kind === "demand" ? "Above ✓" : "Below ✓", zone: "In zone ✓", against: h.kind === "demand" ? "Below ✗" : "Above ✗" }[h.vwap_rel] || "–"}</b></div>
+      <div><span>Leg-out volume</span><b>${h.leg_volume ?? "–"}× avg</b></div>
+      <div><span>Absorption</span><b>${h.absorption ? "Yes ✓" : "No"}</b></div>
     </div>
-    <p class="muted" style="font-size:12px">Target = nearest opposite zone, else recent swing high/low, else 2× risk. Zone formed ${new Date(h.formed_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })} IST.</p>`;
+    <p class="muted" style="font-size:12px">Target = nearest opposite zone (else swing high/low, else 2× risk), capped at a typical move for this timeframe. Zone formed ${new Date(h.formed_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })} IST.</p>`;
   sheet.classList.remove("hidden");
   try {
     if (!h.chart) return;
@@ -157,6 +164,17 @@ function drawChart(cv, data, hit, tfLabel) {
     const top = y(Math.max(o, cl)), bh = Math.max(1, Math.abs(y(o) - y(cl)));
     g.fillRect(x(i) - bw / 2, top, bw, bh);
   });
+  // VWAP line
+  if (data.vwap && data.vwap.some((v) => v != null)) {
+    g.strokeStyle = col("--amber"); g.lineWidth = 1.5; g.beginPath(); let started = false;
+    data.vwap.forEach((v, i) => {
+      const newDay = i > 0 && data.tf !== "D" && C[i][0].slice(0, 10) !== C[i - 1][0].slice(0, 10);
+      if (v == null || v < lo || v > hi || newDay) started = false;
+      if (v == null || v < lo || v > hi) return;
+      started ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)); started = true;
+    });
+    g.stroke(); g.lineWidth = 1;
+  }
   // last price line
   g.setLineDash([4, 3]); g.strokeStyle = col("--blue"); g.beginPath();
   g.moveTo(6, y(data.price)); g.lineTo(6 + plotW, y(data.price)); g.stroke(); g.setLineDash([]);
@@ -169,6 +187,9 @@ function drawChart(cv, data, hit, tfLabel) {
   g.fillStyle = col("--blue"); g.fillRect(W - padR, y(data.price) - 8, padR, 16);
   g.fillStyle = "#fff"; g.fillText(fmt(data.price, data.price > 1000 ? 0 : 1), W - padR + 4, y(data.price) + 4);
   g.fillStyle = col("--muted"); g.fillText(`${tfLabel} · ${C.length} candles`, 8, H - 4);
+  if (data.vwap && data.vwap.some((v) => v != null)) {
+    g.fillStyle = col("--amber"); g.fillText(data.tf === "D" ? "— 20-day VWAP" : "— VWAP", 8, 22);
+  }
 }
 
 // --- events ---
@@ -178,6 +199,11 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 document.querySelectorAll("[data-side]").forEach((b) => b.addEventListener("click", () => {
   state.side = b.dataset.side;
   document.querySelectorAll("[data-side]").forEach((x) => x.classList.toggle("active", x === b)); render();
+}));
+document.querySelectorAll("[data-flag]").forEach((b) => b.addEventListener("click", () => {
+  const f = b.dataset.flag;
+  state.flags.has(f) ? state.flags.delete(f) : state.flags.add(f);
+  b.classList.toggle("active", state.flags.has(f)); render();
 }));
 document.querySelectorAll("[data-status]").forEach((b) => b.addEventListener("click", () => {
   state.status = state.status === b.dataset.status ? null : b.dataset.status;
