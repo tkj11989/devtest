@@ -46,14 +46,14 @@ to open a chart with the zones drawn on it.
 
 ### How zones are detected (`scanner/zones.py`)
 
-* **Base** = 1–5 candles with body ≤ 50% of their range (price paused).
+* **Base** = 1–3 candles with body ≤ 50% of their range (price paused). Longer consolidations are ignored.
 * **Leg-out** = a candle with body ≥ 60% of its range and range ≥ 1.2× ATR that closes beyond the base.
 * Rally out of the base gives a **demand** zone (DBR / RBR). A drop out of the base gives a
   **supply** zone (RBD / DBD).
 * Demand zone = highest base body (proximal) down to the lowest low (distal). Supply is the mirror.
 * Each return of price into the zone counts as a **test**. A close beyond the distal line
   **breaks** the zone and removes it.
-* **Score (0–100)**: leg strength 30, freshness 25, few base candles 15, reversal pattern 10,
+* **Score (0–100)**: leg strength 30, freshness 25, fewer base candles 15 (1 = 15, 2 = 12, 3 = 8), reversal pattern 10,
   higher-timeframe trend agreement 20.
 
 All the thresholds are in `ZoneParams` and `CATEGORIES` (`scanner/scan.py`), so you can tune them.
