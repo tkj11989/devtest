@@ -6,8 +6,8 @@ from pathlib import Path
 def make_scanner(demo: bool):
     from .data import DemoData, YahooData
     from .scan import Scanner
-    from .universe import load_universe
-    universe = load_universe()
+    from .universe import load_pick_list
+    universe = load_pick_list()      # every stock selectable in the app (the app shows only your list of max 20)
     return Scanner(DemoData() if demo else YahooData(universe), universe)
 
 

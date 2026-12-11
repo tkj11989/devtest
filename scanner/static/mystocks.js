@@ -6,9 +6,10 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const TF = [["intraday", "Intraday", "15m"], ["btst", "BTST", "60m"], ["weekly", "Weekly", "Daily"]];
   const ST = { in_zone: "IN ZONE", bouncing: "REACTING", approaching: "NEAR" };
-  const S = { index: null, files: {}, tf: "intraday" };
+  const S = { index: null, files: {}, tf: "intraday", sort: localStorage.pickSort || "vol" };
+  const MAX = 20;
 
-  const selected = () => { try { return JSON.parse(localStorage.myStocks || "[]"); } catch (e) { return []; } };
+  const selected = () => { try { return JSON.parse(localStorage.myStocks || "[]").slice(0, MAX); } catch (e) { return []; } };
   const save = (list) => { localStorage.myStocks = JSON.stringify(list); };
   const bySym = () => Object.fromEntries((S.index?.stocks || []).map((s) => [s.symbol, s]));
 
@@ -59,10 +60,12 @@
       const t = new Date(S.index.updated_at);
       $("#updated").textContent = `Updated ${t.toLocaleString("en-IN", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}`;
     }
-    let html = `<div class="msbar"><span>${list.length ? `${list.length} selected` : "No stocks selected"}</span>
-      <button id="ms-edit" class="chip active">+ Add / remove stocks</button></div>`;
-    if (!S.index) html += `<div class="empty">Zone data for My Stocks is published by the next scan.</div>`;
-    else if (!list.length) html += `<div class="empty">Pick stocks to see their demand and supply zones on the 15‑min, 60‑min and daily charts.</div>`;
+    let html = `<div class="msbar"><span>${list.length}/${MAX} stocks · every tab and signal uses only these</span>
+      <button id="ms-edit" class="chip active">+ Add / remove</button></div>`;
+    if (!S.index) html += `<div class="empty">Zone data for your stocks is published by the next scan.</div>`;
+    else if (!list.length) html += `<div class="empty">Add up to ${MAX} stocks. Intraday signals, BTST and zones are shown only for them.<br><br>
+      Research tip: Focus‑20 momentum worked best on stocks that are <b>steadily volatile</b> (high 3‑month average daily range)
+      and liquid (₹100 Cr+ traded a day). The picker can sort by volatility.</div>`;
     else {
       const rows = list.map((sym) => map[sym]).filter(Boolean).sort((a, b) => heat(a) - heat(b) || a.ticker.localeCompare(b.ticker));
       html += rows.map(card).join("");
@@ -70,36 +73,58 @@
       if (missing.length) html += `<div class="empty">No data this scan: ${esc(missing.map((m) => m.split(":")[1]).join(", "))}</div>`;
     }
     html += `<p class="muted small" style="padding:4px 2px">Nearest valid demand zone at/below price and supply zone at/above price on each timeframe.
-      Stock not in the list? Add its NSE symbol to <code>scanner/my_stocks.txt</code>${url ? ` (<a href="${url}" target="_blank" rel="noopener">edit on GitHub</a>)` : ""}; the next scan includes it.</p>`;
+      You can pick from ${(S.index?.stocks || []).length} stocks. Stock not in the list? Add its NSE symbol to <code>scanner/my_stocks.txt</code>${url ? ` (<a href="${url}" target="_blank" rel="noopener">edit on GitHub</a>)` : ""}; the next scan includes it.</p>`;
     $("#list").innerHTML = html;
     $("#ms-edit").addEventListener("click", openPicker);
     document.querySelectorAll("[data-ms]").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.ms)));
   }
 
   function openPicker() {
-    const all = (S.index?.stocks || []).slice().sort((a, b) => a.ticker.localeCompare(b.ticker));
+    const all = (S.index?.stocks || []).slice();
     const sel = new Set(selected());
-    $("#sheet-content").innerHTML = `<div class="row"><h2>My Stocks</h2><button id="ms-done" class="chip active">Done</button></div>
-      <input id="ms-q" type="search" placeholder="Search ${all.length} stocks" autocomplete="off">
-      <div class="row" style="margin:8px 0"><span class="muted small" id="ms-n">${sel.size} selected</span>
-        <button id="ms-clear" class="chip">Clear all</button></div>
-      <div id="ms-list" class="mslist">${all.map((s) => `<label class="mspick" data-t="${esc(s.ticker.toLowerCase())}">
+    const sorted = () => all.slice().sort(S.sort === "vol" ? (a, b) => (b.range_pct_3m || 0) - (a.range_pct_3m || 0)
+                                                          : (a, b) => a.ticker.localeCompare(b.ticker));
+    const rowsHtml = () => sorted().map((s) => `<label class="mspick" data-t="${esc(s.ticker.toLowerCase())}">
         <input type="checkbox" value="${esc(s.symbol)}" ${sel.has(s.symbol) ? "checked" : ""}>
-        <span class="tk">${esc(s.ticker)}</span><span class="muted">₹${fmt(s.price)}</span>
-        ${inZone(s) ? `<span class="pill pass">in a zone</span>` : ""}</label>`).join("")}</div>`;
+        <span class="tk">${esc(s.ticker)}</span>
+        <span class="muted small" title="3-month average daily range · 20-day average turnover">${s.range_pct_3m != null ? `${fmt(s.range_pct_3m, 1)}% range` : ""}${s.turnover_cr != null ? ` · ₹${fmt(s.turnover_cr, 0)} Cr` : ""}</span>
+        <span class="muted">₹${fmt(s.price)}</span></label>`).join("");
+    $("#sheet-content").innerHTML = `<div class="row"><h2>My 20</h2><button id="ms-done" class="chip active">Done</button></div>
+      <input id="ms-q" type="search" placeholder="Search ${all.length} stocks" autocomplete="off">
+      <div class="row" style="margin:8px 0;gap:8px"><b id="ms-n">${sel.size}/${MAX} selected</b>
+        <span><button class="chip ${S.sort === "vol" ? "active" : ""}" data-sort="vol">Most volatile</button>
+        <button class="chip ${S.sort === "az" ? "active" : ""}" data-sort="az">A–Z</button>
+        <button id="ms-clear" class="chip">Clear</button></span></div>
+      <p class="muted small" style="margin:0 0 6px">Range = 3‑month average daily high–low %. Higher = more volatile. ₹ Cr = average daily turnover.</p>
+      <div id="ms-list" class="mslist">${rowsHtml()}</div>`;
     $("#sheet").classList.remove("hidden");
+    const limit = () => {
+      const full = sel.size >= MAX;
+      document.querySelectorAll(".mspick input").forEach((i) => { i.disabled = full && !i.checked; i.parentElement.classList.toggle("off", i.disabled); });
+      $("#ms-n").textContent = `${sel.size}/${MAX} selected${full ? " · limit reached" : ""}`;
+    };
     const sync = () => {
       const keep = selected().filter((x) => sel.has(x));            // keep the user's order, append new picks
       sel.forEach((x) => { if (!keep.includes(x)) keep.push(x); });
-      save(keep); $("#ms-n").textContent = `${sel.size} selected`;
+      save(keep.slice(0, MAX)); limit();
     };
-    $("#ms-list").addEventListener("change", (e) => { e.target.checked ? sel.add(e.target.value) : sel.delete(e.target.value); sync(); });
-    $("#ms-q").addEventListener("input", (e) => {
-      const q = e.target.value.trim().toLowerCase();
+    const filter = () => {
+      const q = $("#ms-q").value.trim().toLowerCase();
       document.querySelectorAll(".mspick").forEach((el) => el.classList.toggle("hidden", !!q && !el.dataset.t.includes(q)));
+    };
+    $("#ms-list").addEventListener("change", (e) => {
+      if (e.target.checked && sel.size >= MAX) { e.target.checked = false; return; }
+      e.target.checked ? sel.add(e.target.value) : sel.delete(e.target.value); sync();
     });
+    $("#ms-q").addEventListener("input", filter);
+    document.querySelectorAll("[data-sort]").forEach((b) => b.addEventListener("click", () => {
+      S.sort = localStorage.pickSort = b.dataset.sort;
+      document.querySelectorAll("[data-sort]").forEach((x) => x.classList.toggle("active", x === b));
+      $("#ms-list").innerHTML = rowsHtml(); filter(); limit();
+    }));
     $("#ms-clear").addEventListener("click", () => { sel.clear(); document.querySelectorAll(".mspick input").forEach((i) => (i.checked = false)); sync(); });
     $("#ms-done").addEventListener("click", () => { $("#sheet").classList.add("hidden"); window.App?.render(); });
+    limit();
   }
 
   async function openDetail(sym) {
@@ -142,6 +167,7 @@
     } catch (e) { /* chart optional */ }
   }
 
+  window.Watch = { list: selected, has: (sym) => selected().includes(sym), MAX };
   window.MyStocks = {
     set(ix) { S.index = ix; S.files = {}; },
     count() { const map = bySym(); return selected().filter((s) => map[s] && inZone(map[s])).length; },

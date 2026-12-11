@@ -1,6 +1,6 @@
 // Network-first for everything; falls back to the last copy when offline.
-const CACHE = "zones-v5";
-const SHELL = ["./", "style.css", "app.js", "validation.js", "signals.js", "btst_logic.js", "btst.js", "mystocks.js", "manifest.json", "icon.svg"];
+const CACHE = "zones-v6";
+const SHELL = ["./", "style.css", "app.js", "btst_logic.js", "btst.js", "mystocks.js", "momentum.js", "manifest.json", "icon.svg"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))));
 self.addEventListener("activate", (e) => e.waitUntil(
   caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))));
