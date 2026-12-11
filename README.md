@@ -101,6 +101,11 @@ other NSE stock, add its symbol to that file (the tab has an "edit on GitHub" li
 * **Inactivity:** GitHub pauses scheduled workflows after 60 days with no commits. Re-enable it from the
   Actions tab if that happens.
 * **Public data:** the app URL is public (like the repo), but it only contains scan results.
+* **NSE data check:** every live scan logs one `NSE reachability:` line (Actions → latest run → build step) and
+  saves it in `data/meta.json` → `nse`: home page, option chain (NIFTY), FII/DII and delivery archive, each
+  OK or BLOCKED. NSE blocks many cloud networks; when it blocks GitHub's servers, OI / FII / delivery stay
+  UNAVAILABLE and score 0. The option-chain client uses NSE's current website API first
+  (`/api/NextApi/apiClient/GetQuoteApi`), then the older v3 and legacy endpoints.
 
 ### Intraday Trade Validation (Signals tab)
 

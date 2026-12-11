@@ -18,16 +18,16 @@ class NseInstitutional(NseOptionChain):
         if self.failed:
             return None
         try:
-            if not self._primed:
-                self._get("/option-chain")
-                self._primed = True
-            return self._get(path)
+            return self._get(path)                  # primes the session and retries once on 401/403
         except Exception as e:  # noqa: BLE001
             self.failed = f"{type(e).__name__}: {e}"[:200]
             return None
 
     def fii_dii(self):
         rows = self._api("/api/fiidiiTradeReact")
+        if isinstance(rows, str):
+            import json
+            rows = json.loads(rows)
         return parse_fii_dii(rows) if rows else None
 
     def large_deals(self):

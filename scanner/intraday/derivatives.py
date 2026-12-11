@@ -9,6 +9,9 @@ import gzip
 import http.cookiejar
 import json
 import logging
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
@@ -17,19 +20,26 @@ from ..data import IST
 log = logging.getLogger("scanner.derivatives")
 
 
-def parse_nse_chain(payload: dict) -> dict:
-    """Normalise an NSE option-chain JSON (legacy or v3 layout) for the nearest expiry."""
-    rec = payload["records"]
+def parse_nse_chain(payload: dict, expiry: str | None = None) -> dict:
+    """Normalise an NSE option-chain JSON for one expiry. Accepts the current website layout
+    (`/api/NextApi/apiClient/GetQuoteApi?functionName=getOptionChainData`: top-level `data`,
+    `timestamp`, `underlyingValue`, already filtered to the requested expiry) and the older
+    `records` layouts (option-chain-v3 / option-chain-indices|equities, nearest expiry kept)."""
+    if "records" in payload:
+        rec = payload["records"]
+        expiries = rec.get("expiryDates") or []
+        expiry = expiry or (expiries[0] if expiries else None)
+        rows_raw = rec["data"]
+
+        def exp_of(r):
+            return r.get("expiryDate") or r.get("expiryDates")
+
+        if expiry is not None:
+            rows_raw = [r for r in rows_raw if exp_of(r) in (None, expiry)]
+    else:
+        rec = payload                     # NextApi: rows are for the expiry that was requested
+        rows_raw = rec.get("data") or []
     ts = datetime.strptime(rec["timestamp"], "%d-%b-%Y %H:%M:%S").replace(tzinfo=IST)
-    expiries = rec.get("expiryDates") or []
-    rows_raw = rec["data"]
-    expiry = expiries[0] if expiries else None
-
-    def exp_of(r):
-        return r.get("expiryDate") or r.get("expiryDates")
-
-    if expiry is not None:
-        rows_raw = [r for r in rows_raw if exp_of(r) in (None, expiry)]
     rows = []
     for r in rows_raw:
         ce, pe = r.get("CE") or {}, r.get("PE") or {}
@@ -48,6 +58,17 @@ def parse_nse_chain(payload: dict) -> dict:
         raise ValueError("option chain has no rows")
     return {"timestamp": ts, "underlying": float(rec["underlyingValue"]), "expiry": expiry,
             "rows": sorted(rows, key=lambda x: x["strike"])}
+
+
+def nearest_expiry(expiries: list[str], today) -> str | None:
+    """First expiry (NSE 'DD-Mon-YYYY') on or after `today`; NSE lists them in date order."""
+    for e in expiries or []:
+        try:
+            if datetime.strptime(e, "%d-%b-%Y").date() >= today:
+                return e
+        except ValueError:
+            continue
+    return None
 
 
 def max_pain(rows: list[dict]) -> float:
@@ -119,46 +140,99 @@ def analyse_chain(chain: dict | None, direction: int, now: datetime, max_age_min
 
 
 class NseOptionChain:
-    """Best-effort fetch from nseindia.com (free, unofficial, may block cloud servers).
-    After the first failure it stops trying for the rest of the run (circuit breaker)."""
+    """Best-effort fetch from nseindia.com (free, unofficial; NSE blocks many cloud servers).
+    Session handling follows NSE's current website: load the home page for cookies, send
+    browser-like headers, space requests >= 350 ms apart, refresh the session once on 401/403.
+    Tries the current NextApi endpoints first, then option-chain-v3, then the legacy endpoint.
+    After a source fails completely it stops trying for the rest of the run (circuit breaker)."""
 
     BASE = "https://www.nseindia.com"
-    HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                             "Chrome/124.0 Safari/537.36",
-               "Accept": "application/json,text/html,*/*", "Accept-Language": "en-US,en;q=0.9",
-               "Accept-Encoding": "gzip", "Referer": "https://www.nseindia.com/option-chain"}
+    QUOTE_API = "/api/NextApi/apiClient/GetQuoteApi"
+    UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+          "Chrome/124.0 Safari/537.36")
+    HEADERS = {"User-Agent": UA, "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9",
+               "Accept-Encoding": "gzip", "Referer": "https://www.nseindia.com/"}
+    MIN_INTERVAL = 0.35
 
     def __init__(self, timeout: float = 10):
         self.timeout = timeout
         self.failed: str | None = None
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.source: str | None = None          # which endpoint family last worked
+        self._jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self._jar))
         self._primed = False
+        self._last = 0.0
+
+    def _open(self, path: str, accept: str | None = None) -> bytes:
+        wait = self.MIN_INTERVAL - (time.monotonic() - self._last)
+        if wait > 0:
+            time.sleep(wait)
+        headers = dict(self.HEADERS, **({"Accept": accept} if accept else {}))
+        req = urllib.request.Request(self.BASE + path, headers=headers)
+        try:
+            with self.opener.open(req, timeout=self.timeout) as r:
+                raw = r.read()
+                if r.headers.get("Content-Encoding") == "gzip":
+                    raw = gzip.decompress(raw)
+                return raw
+        finally:
+            self._last = time.monotonic()
+
+    def _prime(self, force: bool = False) -> None:
+        if self._primed and not force:
+            return
+        self._open("/", accept="text/html,application/xhtml+xml,*/*;q=0.8")   # sets the session cookies
+        self._primed = True
 
     def _get(self, path: str):
-        req = urllib.request.Request(self.BASE + path, headers=self.HEADERS)
-        with self.opener.open(req, timeout=self.timeout) as r:
-            raw = r.read()
-            if r.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
+        """GET an NSE path with a primed session; on 401/403 refresh the cookies and retry once."""
+        self._prime()
+        try:
+            raw = self._open(path)
+        except urllib.error.HTTPError as e:
+            if e.code not in (401, 403):
+                raise
+            self._prime(force=True)
+            raw = self._open(path)
         return json.loads(raw) if path.startswith("/api/") else raw
+
+    def _quote_api(self, function: str, **params) -> dict:
+        q = urllib.parse.urlencode({"functionName": function, **params})
+        data = self._get(f"{self.QUOTE_API}?{q}")
+        if isinstance(data, str):                # NextApi sometimes double-encodes
+            data = json.loads(data)
+        return data
 
     def fetch(self, symbol: str, is_index: bool) -> dict | None:
         if self.failed:
             return None
-        try:
-            if not self._primed:
-                self._get("/option-chain")            # sets the cookies NSE expects
-                self._primed = True
-            sym = urllib.request.quote(symbol)
-            try:
-                info = self._get(f"/api/option-chain-contract-info?symbol={sym}")
-                exp = urllib.request.quote(info["expiryDates"][0])
-                payload = self._get(f"/api/option-chain-v3?type={'Indices' if is_index else 'Equity'}"
-                                    f"&symbol={sym}&expiry={exp}")
-            except Exception:  # noqa: BLE001 - fall back to the older endpoint
-                payload = self._get(f"/api/option-chain-{'indices' if is_index else 'equities'}?symbol={sym}")
+        errors = []
+        today = datetime.now(IST).date()
+        try:                                     # 1) current website API
+            exp = nearest_expiry(self._quote_api("getOptionChainDropdown", symbol=symbol).get("expiryDates"), today)
+            if not exp:
+                raise ValueError("no live expiry")
+            chain = parse_nse_chain(self._quote_api("getOptionChainData", symbol=symbol, params=f"expiryDate={exp}"), exp)
+            self.source = "nextapi"
+            return chain
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"nextapi {type(e).__name__}: {e}"[:120])
+        sym = urllib.parse.quote(symbol)
+        try:                                     # 2) option-chain-v3
+            info = self._get(f"/api/option-chain-contract-info?symbol={sym}")
+            exp = nearest_expiry(info["expiryDates"], today) or info["expiryDates"][0]
+            payload = self._get(f"/api/option-chain-v3?type={'Indices' if is_index else 'Equity'}"
+                                f"&symbol={sym}&expiry={urllib.parse.quote(exp)}")
+            self.source = "v3"
+            return parse_nse_chain(payload, exp)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"v3 {type(e).__name__}: {e}"[:120])
+        try:                                     # 3) legacy endpoint
+            payload = self._get(f"/api/option-chain-{'indices' if is_index else 'equities'}?symbol={sym}")
+            self.source = "legacy"
             return parse_nse_chain(payload)
         except Exception as e:  # noqa: BLE001
-            self.failed = f"{type(e).__name__}: {e}"[:200]
-            log.warning("NSE option chain unavailable (%s); derivatives marked UNAVAILABLE", self.failed)
-            return None
+            errors.append(f"legacy {type(e).__name__}: {e}"[:120])
+        self.failed = "; ".join(errors)[:400]
+        log.warning("NSE option chain unavailable (%s); derivatives marked UNAVAILABLE", self.failed)
+        return None
