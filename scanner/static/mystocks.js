@@ -24,7 +24,7 @@
     const st = ST[z.status];
     const where = z.status === "in_zone" ? "inside" : `${fmt(Math.abs(z.distance_pct))}% ${kind === "demand" ? "below" : "above"}`;
     return `<div class="mz ${kind} ${z.status}"><span class="mzs">${st || where}</span>
-      <b>${fmt(z.bottom)}–${fmt(z.top)}</b>${st ? `<span class="muted"> · ${where}</span>` : ""}${z.tests ? `<span class="muted"> · tested ${z.tests}×</span>` : ""}</div>`;
+      <b>${fmt(z.bottom)}–${fmt(z.top)}</b>${st ? `<span class="muted"> · ${where}</span>` : ""}<span class="muted"> · ${z.prior_tests ? "tested once" : "fresh"}</span></div>`;
   }
 
   function inZone(s) {
@@ -143,7 +143,7 @@
     const t = f.tf[S.tf];
     const near = t.demand && t.supply ? (Math.abs(t.demand.distance_pct) <= Math.abs(t.supply.distance_pct) ? t.demand : t.supply) : (t.demand || t.supply);
     const zrow = (z) => `<tr class="${z.kind}"><td>${z.kind === "demand" ? "Demand" : "Supply"}</td><td>${fmt(z.bottom)}–${fmt(z.top)}</td>
-      <td>${ST[z.status] || `${fmt(Math.abs(z.distance_pct))}%`}</td><td>${z.pattern}</td><td>${z.tests}</td><td>${Math.round(z.score)}</td></tr>`;
+      <td>${ST[z.status] || `${fmt(Math.abs(z.distance_pct))}%`}</td><td>${z.pattern}</td><td>${z.prior_tests ? "once" : "fresh"}</td><td>${Math.round(z.score)}</td></tr>`;
     const setups = (t.setups || []).map((h) => `<div class="plan"><div>${h.kind === "demand" ? "Buy" : "Sell"} entry<b>${fmt(h.entry)}</b></div>
       <div>Stop<b>${fmt(h.stop)}</b></div><div>Target<b>${fmt(h.target)}</b></div><div>R:R<b>${h.rr ?? "–"}</b></div></div>`).join("");
     $("#sheet-content").innerHTML = `
@@ -158,7 +158,7 @@
         <div><span>Supply status</span><b>${t.supply ? ST[t.supply.status] || `${fmt(Math.abs(t.supply.distance_pct))}% above` : "–"}</b></div>
       </div>
       ${setups ? `<h3>Zone setup (scanner rules)</h3>${setups}` : ""}
-      ${t.zones.length ? `<h3>All valid zones</h3><div class="tablewrap"><table class="bt mzt"><tr><th>Side</th><th>Zone</th><th>Status</th><th>Type</th><th>Tests</th><th>Score</th></tr>${t.zones.map(zrow).join("")}</table></div>` : `<div class="empty">No valid zones on this timeframe.</div>`}
+      ${t.zones.length ? `<h3>All valid zones</h3><div class="tablewrap"><table class="bt mzt"><tr><th>Side</th><th>Zone</th><th>Status</th><th>Type</th><th>Fresh?</th><th>Score</th></tr>${t.zones.map(zrow).join("")}</table></div>` : `<div class="empty">No valid zones on this timeframe.</div>`}
       <p class="muted small">Zones = base of max 3 candles before a strong move, tested at most twice, not broken. A screening aid, not advice.</p>`;
     document.querySelectorAll("[data-mtf]").forEach((b) => b.addEventListener("click", () => { S.tf = b.dataset.mtf; drawDetail(f); }));
     try {

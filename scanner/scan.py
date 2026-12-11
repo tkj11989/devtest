@@ -6,7 +6,7 @@ import logging
 import pandas as pd
 
 from .data import completed, weekly
-from .zones import (Zone, ZoneParams, absorption, atr, detect_zones, rolling_vwap, score_zone,
+from .zones import (Zone, ZoneParams, absorption, atr, detect_zones, prior_tests, rolling_vwap, score_zone,
                     session_vwap, trend, vwap_relation)
 
 log = logging.getLogger("scanner")
@@ -23,6 +23,8 @@ CATEGORIES = {
                "hint": "Daily zones, weekly trend, 20-day VWAP (swing 1-2 weeks)"},
 }
 STATUS_ORDER = {"in_zone": 0, "bouncing": 1, "approaching": 2}
+MAX_PRIOR_TESTS = 1      # trade only fresh zones (0) or zones tested once before (1)
+MIN_RR = 1.5             # below this the setup is shown as WATCH, not a trade
 
 
 def _status(z: Zone, price: float, a: float, n: int, approach_atr: float) -> str | None:
@@ -71,7 +73,7 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
     vw = float(vw_series.iloc[-1]) if len(vw_series) and pd.notna(vw_series.iloc[-1]) else None
     zones = detect_zones(df, params)
     for z in zones:
-        z.score = score_zone(z, htf_trend, vwap_relation(z, price, vw))
+        z.score = score_zone(z, htf_trend, vwap_relation(z, price, vw), prior_tests(z, len(df)))
     day = _day_stats(daily_raw)
 
     best: dict[str, dict] = {}
@@ -80,6 +82,9 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
             continue
         st = _status(z, price, a, len(df), cfg["approach_atr"])
         if not st:
+            continue
+        prior = prior_tests(z, len(df))
+        if prior > MAX_PRIOR_TESTS:
             continue
         vrel = vwap_relation(z, price, vw)
         if cfg.get("require_vwap") and vrel == "against":
@@ -98,8 +103,7 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
             badges.append("Absorption")
         if day["vol_ratio"] >= 1.5:
             badges.append(f"Day vol {day['vol_ratio']:.1f}x")
-        if z.tests == 0:
-            badges.append("Fresh")
+        badges.append("Fresh" if prior == 0 else "Tested once")
         if (z.kind == "demand" and htf_trend == "up") or (z.kind == "supply" and htf_trend == "down"):
             badges.append("With trend")
 
@@ -129,13 +133,21 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
         if target is not None and max_move and abs(target - entry) > max_move:
             target = entry + max_move if z.kind == "demand" else entry - max_move
         rr = round(abs(target - entry) / risk, 2) if target and risk > 0 else None
+        side = "BUY" if z.kind == "demand" else "SELL"
+        if rr is None or rr < MIN_RR:
+            action = "WATCH"
+        elif st == "approaching":
+            action = f"{side} LIMIT"           # wait for price to come to the zone
+        else:
+            action = side                      # price is at the zone now
 
         hit = {
             "symbol": symbol, "ticker": symbol.split(":", 1)[1], "price": round(price, 2),
             **day, "kind": z.kind, "status": st, "pattern": z.pattern,
             "zone_top": round(z.top, 2), "zone_bottom": round(z.bottom, 2),
             "distance_pct": round((price - z.proximal) / price * 100, 2),
-            "tests": z.tests, "base_count": z.base_count, "leg_strength": round(z.leg_strength, 2),
+            "tests": z.tests, "prior_tests": prior, "freshness": "fresh" if prior == 0 else "single",
+            "action": action, "base_count": z.base_count, "leg_strength": round(z.leg_strength, 2),
             "score": z.score, "trend": htf_trend, "formed_at": z.formed_at.isoformat(),
             "entry": round(entry, 2), "stop": round(stop, 2),
             "target": round(target, 2) if target else None, "rr": rr, "badges": badges,
@@ -149,7 +161,8 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
         if prev is None or (STATUS_ORDER[st], -z.score) < (STATUS_ORDER[prev["status"]], -prev["score"]):
             best[z.kind] = hit
 
-    ctx = {"df": df.iloc[-150:], "zones": [z for z in zones if z.formed_idx >= len(df) - 400],
+    tradable = [z for z in zones if prior_tests(z, len(df)) <= MAX_PRIOR_TESTS]
+    ctx = {"df": df.iloc[-150:], "zones": [z for z in tradable if z.formed_idx >= len(df) - 400],
            "price": price, "trend": htf_trend, "tf": tf, "offset": max(0, len(df) - 150),
            "vwap": vw_series.reindex(df.index[-150:]), "atr": a, "n": len(df), "day": day,
            "approach_atr": cfg["approach_atr"], "all_zones": zones}
@@ -160,8 +173,8 @@ def _zone_row(z: Zone, price: float, a: float, n: int, approach_atr: float) -> d
     st = _status(z, price, a, n, approach_atr) or "far"
     return {"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
             "status": st, "distance_pct": round((price - z.proximal) / price * 100, 2),
-            "tests": z.tests, "score": z.score, "base_count": z.base_count, "leg_strength": round(z.leg_strength, 2),
-            "formed_at": z.formed_at.isoformat()}
+            "tests": z.tests, "prior_tests": prior_tests(z, n), "score": z.score, "base_count": z.base_count,
+            "leg_strength": round(z.leg_strength, 2), "formed_at": z.formed_at.isoformat()}
 
 
 def zone_map(data, symbol: str, category: str, params: ZoneParams | None = None) -> dict | None:
@@ -172,14 +185,15 @@ def zone_map(data, symbol: str, category: str, params: ZoneParams | None = None)
     if ctx is None:
         return None
     price, a, n = ctx["price"], ctx["atr"], ctx["n"]
-    rows = [_zone_row(z, price, a, n, ctx["approach_atr"]) for z in ctx["all_zones"] if z.kind in ("demand", "supply")]
+    valid = [z for z in ctx["all_zones"] if prior_tests(z, n) <= MAX_PRIOR_TESTS]   # fresh or tested once
+    rows = [_zone_row(z, price, a, n, ctx["approach_atr"]) for z in valid]
     rows = [r for r in rows if (r["kind"] == "demand" and r["bottom"] <= price) or (r["kind"] == "supply" and r["top"] >= price)]
     rows.sort(key=lambda r: abs(r["distance_pct"]) if r["status"] != "in_zone" else -1)
     dem = [r for r in rows if r["kind"] == "demand"]
     sup = [r for r in rows if r["kind"] == "supply"]
     return {"tf": ctx["tf"], "price": round(price, 2), "trend": ctx["trend"],
             "demand": dem[0] if dem else None, "supply": sup[0] if sup else None,
-            "zones": rows[:8], "setups": hits, "chart": _chart(symbol, ctx, ctx["all_zones"])}
+            "zones": rows[:8], "setups": hits, "chart": _chart(symbol, ctx, valid)}
 
 
 def _chart(symbol: str, ctx: dict, zones: list | None = None) -> dict:

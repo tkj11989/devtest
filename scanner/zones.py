@@ -1,6 +1,6 @@
 """Demand & supply zone detection.
 
-A zone is a *base* (1-3 small-bodied candles where price paused) followed by an
+A zone is a *base* (1-2 small-bodied candles where price paused) followed by an
 *explosive leg-out* (big-bodied candle, range >= k*ATR) that breaks out of the base.
 
   leg-out up   -> DEMAND zone   (DBR = drop-base-rally, RBR = rally-base-rally)
@@ -11,7 +11,8 @@ Supply: proximal = lowest base body,  distal = highest high of base + leg-out.
 
 After formation we walk forward: each re-entry into the zone is a "test";
 a close beyond the distal line invalidates (breaks) the zone. Zones tested
-more than `max_tests` times (default 2) are dropped as exhausted.
+more than `max_tests` times (default 2) are dropped as exhausted. Trades use only
+zones that are fresh or tested once before the current visit (see `prior_tests`).
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ class ZoneParams:
     base_body_ratio: float = 0.5    # base candle: body <= 50% of its range
     leg_body_ratio: float = 0.6     # leg candle: body >= 60% of range
     leg_atr_mult: float = 1.2       # leg candle: range >= 1.2 x ATR
-    max_base: int = 3               # max base candles; longer consolidations are rejected
+    max_base: int = 2               # max base candles; longer consolidations are rejected
     max_height_atr: float = 1.8     # skip zones taller than this (too vague)
     max_tests: int = 2              # drop zones price has returned to more than this many times
     min_leg_volume: float = 1.2     # leg-out volume >= 1.2 x avg of prior 20 candles (0 = off)
@@ -126,6 +127,12 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
     return _dedupe(zones)
 
 
+def prior_tests(z: Zone, n: int, recent: int = 3) -> int:
+    """Tests before the current visit. A touch within the last `recent` candles is the visit being traded
+    now, so it does not count against the zone. 0 = fresh, 1 = single (tested once before)."""
+    return max(0, z.tests - 1) if z.tests and z.last_test_idx >= n - recent else z.tests
+
+
 def _walk_forward(z: Zone, h, l, c) -> None:
     inside = False
     for i in range(z.formed_idx + 1, len(c)):
@@ -211,10 +218,10 @@ def absorption(df: pd.DataFrame, z: Zone, a: float, bars: int = 3, lookback: int
     return False
 
 
-def score_zone(z: Zone, htf_trend: str, vwap_rel: str | None = None) -> float:
+def score_zone(z: Zone, htf_trend: str, vwap_rel: str | None = None, prior: int | None = None) -> float:
     s = min(z.leg_strength, 3.0) / 3.0 * 20                       # explosiveness      (20)
-    s += {0: 20, 1: 10}.get(z.tests, 0)                           # freshness          (20)
-    s += {1: 10, 2: 8}.get(z.base_count, 5)                       # time at level      (10)
+    s += {0: 20, 1: 10}.get(z.tests if prior is None else prior, 0)   # freshness      (20)
+    s += {1: 10, 2: 8}.get(z.base_count, 0)                       # time at level      (10)
     s += 5 if z.pattern in ("DBR", "RBD") else 3                  # reversal pattern   (5)
     aligned = (z.kind == "demand" and htf_trend == "up") or (z.kind == "supply" and htf_trend == "down")
     against = (z.kind == "demand" and htf_trend == "down") or (z.kind == "supply" and htf_trend == "up")
