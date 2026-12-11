@@ -6,17 +6,21 @@ import logging
 import pandas as pd
 
 from .data import completed, weekly
-from .zones import Zone, ZoneParams, atr, detect_zones, score_zone, trend
+from .zones import (Zone, ZoneParams, absorption, atr, detect_zones, rolling_vwap, score_zone,
+                    session_vwap, trend, vwap_relation)
 
 log = logging.getLogger("scanner")
 
 CATEGORIES = {
     "intraday": {"label": "Intraday", "tf": 15, "htf": "D", "sides": ("demand", "supply"),
-                 "approach_atr": 1.0, "hint": "15-min zones, daily trend filter"},
+                 "approach_atr": 1.0, "vwap": "session", "target_cap": 1.0,
+                 "hint": "15-min zones, daily trend, today's VWAP"},
     "btst": {"label": "BTST", "tf": 60, "htf": "D", "sides": ("demand",), "approach_atr": 0.6,
-             "min_close_pos": 0.6, "hint": "60-min demand zones + strong close. Check after 2:45 PM"},
+             "min_close_pos": 0.6, "vwap": "session", "require_vwap": True, "target_cap": 1.5,
+             "hint": "60-min demand zones, strong close above VWAP. Check after 2:45 PM"},
     "weekly": {"label": "Weekly", "tf": "D", "htf": "W", "sides": ("demand", "supply"),
-               "approach_atr": 1.0, "hint": "Daily zones, weekly trend filter (swing 1-2 weeks)"},
+               "approach_atr": 1.0, "vwap": "rolling", "target_cap": 4.0,
+               "hint": "Daily zones, weekly trend, 20-day VWAP (swing 1-2 weeks)"},
 }
 STATUS_ORDER = {"in_zone": 0, "bouncing": 1, "approaching": 2}
 
@@ -61,9 +65,13 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
     htf = weekly(daily) if cfg["htf"] == "W" else daily
     htf_trend = trend(htf, 10 if cfg["htf"] == "W" else 20)
     a = float(atr(df).iloc[-1])
+    daily_atr = float(atr(daily).iloc[-1]) if len(daily) > 15 else None
+    max_move = cfg["target_cap"] * daily_atr if daily_atr else None   # realistic move for this horizon
+    vw_series = session_vwap(raw) if cfg["vwap"] == "session" else rolling_vwap(daily_raw, 20)
+    vw = float(vw_series.iloc[-1]) if len(vw_series) and pd.notna(vw_series.iloc[-1]) else None
     zones = detect_zones(df, params)
     for z in zones:
-        z.score = score_zone(z, htf_trend)
+        z.score = score_zone(z, htf_trend, vwap_relation(z, price, vw))
     day = _day_stats(daily_raw)
 
     best: dict[str, dict] = {}
@@ -73,13 +81,23 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
         st = _status(z, price, a, len(df), cfg["approach_atr"])
         if not st:
             continue
+        vrel = vwap_relation(z, price, vw)
+        if cfg.get("require_vwap") and vrel == "against":
+            continue                            # BTST: must hold above VWAP
         badges = []
         if cfg.get("min_close_pos") is not None:
             if day["close_pos"] < cfg["min_close_pos"]:
                 continue
             badges.append("Strong close")
+        if vrel == "zone":
+            badges.append("VWAP in zone")
+        elif vrel == "with":
+            badges.append("Above VWAP" if z.kind == "demand" else "Below VWAP")
+        absorbed = st != "approaching" and absorption(df, z, a)
+        if absorbed:
+            badges.append("Absorption")
         if day["vol_ratio"] >= 1.5:
-            badges.append(f"Volume {day['vol_ratio']:.1f}x")
+            badges.append(f"Day vol {day['vol_ratio']:.1f}x")
         if z.tests == 0:
             badges.append("Fresh")
         if (z.kind == "demand" and htf_trend == "up") or (z.kind == "supply" and htf_trend == "down"):
@@ -96,6 +114,9 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
             stop = z.distal + buf
             opp = [x.proximal for x in zones if x.kind == "demand" and x.proximal < entry]
             target = max(opp) if opp else None
+        min_risk = 0.5 * a                   # never quote a stop tighter than half an ATR
+        if abs(entry - stop) < min_risk:
+            stop = entry - min_risk if z.kind == "demand" else entry + min_risk
         risk = abs(entry - stop)
         if target is None and risk > 0:      # no opposite zone: recent swing extreme, else 2R
             recent = df.iloc[-60:]
@@ -105,6 +126,8 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
             else:
                 swing = float(recent["low"].min())
                 target = swing if swing < entry - risk else entry - 2 * risk
+        if target is not None and max_move and abs(target - entry) > max_move:
+            target = entry + max_move if z.kind == "demand" else entry - max_move
         rr = round(abs(target - entry) / risk, 2) if target and risk > 0 else None
 
         hit = {
@@ -116,13 +139,19 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
             "score": z.score, "trend": htf_trend, "formed_at": z.formed_at.isoformat(),
             "entry": round(entry, 2), "stop": round(stop, 2),
             "target": round(target, 2) if target else None, "rr": rr, "badges": badges,
+            "vwap": round(vw, 2) if vw else None, "vwap_rel": vrel,
+            "leg_volume": round(z.leg_volume, 2) if z.leg_volume is not None else None,
+            "absorption": absorbed,
+            "vwap_ok": vrel in ("with", "zone"),
+            "volume_ok": (z.leg_volume or 0) >= 1.5 or absorbed,
         }
         prev = best.get(z.kind)        # one zone per side per stock: the nearest / best status
         if prev is None or (STATUS_ORDER[st], -z.score) < (STATUS_ORDER[prev["status"]], -prev["score"]):
             best[z.kind] = hit
 
     ctx = {"df": df.iloc[-150:], "zones": [z for z in zones if z.formed_idx >= len(df) - 400],
-           "price": price, "trend": htf_trend, "tf": tf, "offset": max(0, len(df) - 150)}
+           "price": price, "trend": htf_trend, "tf": tf, "offset": max(0, len(df) - 150),
+           "vwap": vw_series.reindex(df.index[-150:])}
     return list(best.values()), ctx
 
 
@@ -156,6 +185,7 @@ class Scanner:
             "symbol": symbol, "tf": ctx["tf"], "price": ctx["price"], "trend": ctx["trend"],
             "candles": [[t.isoformat(), *(round(float(v), 2) for v in (r.open, r.high, r.low, r.close))]
                         for t, r in df.iterrows()],
+            "vwap": [None if pd.isna(v) else round(float(v), 2) for v in ctx["vwap"]],
             "zones": [{"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
                        "start": max(0, z.formed_idx - z.base_count - off), "tests": z.tests,
                        "score": z.score} for z in ctx["zones"]],

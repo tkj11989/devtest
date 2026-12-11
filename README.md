@@ -36,9 +36,9 @@ Stocks are highlighted by category:
 
 | Tab | Zone timeframe | Trend filter | Extra rules |
 |---|---|---|---|
-| **Intraday** | 15 min (last 20 days) | daily EMA20 | both sides |
-| **BTST** | 60 min (last 70 days) | daily EMA20 | demand only + close in top 40% of day's range. Check after 2:45 PM |
-| **Weekly** | daily (last ~14 months) | weekly EMA10 | both sides, swing of 1–2 weeks |
+| **Intraday** | 15 min (about 1 month) | daily EMA20 | both sides; today's VWAP; target capped at 1× daily ATR |
+| **BTST** | 60 min (about 3 months) | daily EMA20 | demand only, close in top 40% of day's range **and not below today's VWAP**; target capped at 1.5× daily ATR. Check after 2:45 PM |
+| **Weekly** | daily (about 2 years) | weekly EMA10 | both sides; 20-day VWAP; target capped at 4× daily ATR (swing of 1–2 weeks) |
 
 Each card shows the zone range, pattern, how many times the zone has been tested, an entry,
 a stop (beyond the zone), a target (the nearest opposite zone) and the risk:reward. Tap a card
@@ -47,7 +47,8 @@ to open a chart with the zones drawn on it.
 ### How zones are detected (`scanner/zones.py`)
 
 * **Base** = 1–3 candles with body ≤ 50% of their range (price paused). Longer consolidations are ignored.
-* **Leg-out** = a candle with body ≥ 60% of its range and range ≥ 1.2× ATR that closes beyond the base.
+* **Leg-out** = a candle with body ≥ 60% of its range and range ≥ 1.2× ATR that closes beyond the base,
+  on **volume ≥ 1.2× the average of the previous 20 candles**. A breakout without volume is ignored.
 * Rally out of the base gives a **demand** zone (DBR / RBR). A drop out of the base gives a
   **supply** zone (RBD / DBD).
 * Demand zone = highest base body (proximal) down to the lowest low (distal). Supply is the mirror.
@@ -55,8 +56,15 @@ to open a chart with the zones drawn on it.
   **breaks** the zone and removes it.
 * Zones tested **more than 2 times** are dropped as exhausted. This includes a visit happening now,
   so a stock touching a zone for the 3rd time won't be listed.
-* **Score (0–100)**: leg strength 30, freshness 25, fewer base candles 15 (1 = 15, 2 = 12, 3 = 8), reversal pattern 10,
-  higher-timeframe trend agreement 20.
+* **VWAP:** today's session VWAP (Intraday, BTST) or 20-day VWAP (Weekly). For demand, VWAP supports the trade
+  when price is above it or VWAP sits inside the zone. Supply is the mirror. Shown as an amber line on the chart.
+* **Absorption** label: a candle inside the zone in the last 3 candles with ≥ 2× average volume but a range
+  ≤ 0.7 ATR, meaning big orders absorbed the other side.
+* **Score (0–100)**: leg strength 20, freshness 20, base candles 10 (1 = 10, 2 = 8, 3 = 5), reversal pattern 5,
+  higher-timeframe trend 15, leg-out volume 15, VWAP agreement 15.
+* **Stop** = beyond the distal line by 0.25 ATR, and never closer than 0.5 ATR to the entry. **Target** = nearest
+  opposite zone (else recent swing, else 2R), capped at a typical move for the timeframe.
+* App filters **VWAP ✓** (VWAP supports the trade) and **Volume ✓** (leg-out volume ≥ 1.5× or absorption).
 
 All the thresholds are in `ZoneParams` and `CATEGORIES` (`scanner/scan.py`), so you can tune them.
 
