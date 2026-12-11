@@ -46,9 +46,24 @@ def _dbr_with_base(n_base):
     return [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
 
 
-def test_base_limited_to_three_candles():
-    assert _dbr_with_base(3)[0].base_count == 3
-    assert _dbr_with_base(4) == []         # 4 base candles: rejected, not truncated to 3
+def test_base_limited_to_two_candles():
+    assert _dbr_with_base(1)[0].base_count == 1
+    assert _dbr_with_base(2)[0].base_count == 2
+    assert _dbr_with_base(3) == []         # 3 base candles: rejected, not truncated to 2
+
+
+def test_prior_tests_fresh_or_single():
+    from scanner.zones import Zone, prior_tests
+    z = Zone("demand", "DBR", 100, 99, None, 10, 1, 2.0)
+    assert prior_tests(z, 50) == 0                          # never touched: fresh
+    z.tests, z.last_test_idx = 1, 49
+    assert prior_tests(z, 50) == 0                          # first touch is happening now: still fresh
+    z.tests, z.last_test_idx = 1, 30
+    assert prior_tests(z, 50) == 1                          # touched once earlier: single
+    z.tests, z.last_test_idx = 2, 48
+    assert prior_tests(z, 50) == 1                          # once before + now: single
+    z.tests, z.last_test_idx = 2, 30
+    assert prior_tests(z, 50) == 2                          # twice before: not tradable
 
 
 def test_rally_base_drop_supply_and_test_count():
@@ -152,6 +167,11 @@ def test_demo_scan_end_to_end():
                 else:
                     assert h["stop"] > h["zone_top"]
                 assert h["rr"] is None or h["rr"] < 15     # min-risk floor prevents absurd R:R
+                assert h["base_count"] <= 2 and h["prior_tests"] <= 1
+                assert h["freshness"] == ("fresh" if h["prior_tests"] == 0 else "single")
+                ok = h["rr"] is not None and h["rr"] >= 1.5
+                side = "BUY" if h["kind"] == "demand" else "SELL"
+                assert h["action"] == ("WATCH" if not ok else side + " LIMIT" if h["status"] == "approaching" else side)
                 if cat == "btst":
                     assert h["kind"] == "demand" and "Strong close" in h["badges"]
                     assert h["vwap_rel"] != "against"

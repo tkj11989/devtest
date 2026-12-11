@@ -40,13 +40,20 @@ Stocks are highlighted by category:
 | **BTST** | 60 min (about 3 months) | daily EMA20 | demand only, close in top 40% of day's range **and not below today's VWAP**; target capped at 1.5× daily ATR. Check after 2:45 PM |
 | **Weekly** | daily (about 2 years) | weekly EMA10 | both sides; 20-day VWAP; target capped at 4× daily ATR (swing of 1–2 weeks) |
 
-Each card shows the zone range, pattern, how many times the zone has been tested, an entry,
-a stop (beyond the zone), a target (the nearest opposite zone) and the risk:reward. Tap a card
-to open a chart with the zones drawn on it.
+**Trades come from the zones**, for your 20 stocks only. Each tab groups them by what to do:
+
+* **Trade now (BUY / SELL):** price is inside the zone or reacting from it in the last 3 candles.
+* **Place a limit order (BUY LIMIT / SELL LIMIT):** price is close to the zone. The entry is the zone's proximal line.
+* **Watch:** the zone qualifies, but the target is less than 1.5× the risk, so it is not a trade.
+
+A zone is only traded when its **base is 1–2 candles** and it is **fresh** (price has not come back to it
+before) or **tested once** before the current visit. Each card shows the zone, Fresh / Tested once, base
+candles, entry, stop (beyond the zone), target (nearest opposite zone), R:R and the quantity and maximum loss
+for your capital per trade (₹10,000 by default). Tap a card to open a chart with the zones drawn on it.
 
 ### How zones are detected (`scanner/zones.py`)
 
-* **Base** = 1–3 candles with body ≤ 50% of their range (price paused). Longer consolidations are ignored.
+* **Base** = 1–2 candles with body ≤ 50% of their range (price paused). Longer consolidations are ignored.
 * **Leg-out** = a candle with body ≥ 60% of its range and range ≥ 1.2× ATR that closes beyond the base,
   on **volume ≥ 1.2× the average of the previous 20 candles**. A breakout without volume is ignored.
 * Rally out of the base gives a **demand** zone (DBR / RBR). A drop out of the base gives a
@@ -54,13 +61,14 @@ to open a chart with the zones drawn on it.
 * Demand zone = highest base body (proximal) down to the lowest low (distal). Supply is the mirror.
 * Each return of price into the zone counts as a **test**. A close beyond the distal line
   **breaks** the zone and removes it.
-* Zones tested **more than 2 times** are dropped as exhausted. This includes a visit happening now,
-  so a stock touching a zone for the 3rd time won't be listed.
+* Only **fresh** zones (no earlier test) or zones **tested once** are used for trades and shown in My 20. A touch
+  in the last 3 candles is the visit being traded now and does not count against the zone. A zone that has
+  already been tested twice before is ignored.
 * **VWAP:** today's session VWAP (Intraday, BTST) or 20-day VWAP (Weekly). For demand, VWAP supports the trade
   when price is above it or VWAP sits inside the zone. Supply is the mirror. Shown as an amber line on the chart.
 * **Absorption** label: a candle inside the zone in the last 3 candles with ≥ 2× average volume but a range
   ≤ 0.7 ATR, meaning big orders absorbed the other side.
-* **Score (0–100)**: leg strength 20, freshness 20, base candles 10 (1 = 10, 2 = 8, 3 = 5), reversal pattern 5,
+* **Score (0–100)**: leg strength 20, freshness 20, base candles 10 (1 = 10, 2 = 8), reversal pattern 5,
   higher-timeframe trend 15, leg-out volume 15, VWAP agreement 15.
 * **Stop** = beyond the distal line by 0.25 ATR, and never closer than 0.5 ATR to the entry. **Target** = nearest
   opposite zone (else recent swing, else 2R), capped at a typical move for the timeframe.
@@ -110,10 +118,10 @@ For each of your stocks, My 20 shows the nearest **demand zone below** and **sup
   UNAVAILABLE and score 0. The option-chain client uses NSE's current website API first
   (`/api/NextApi/apiClient/GetQuoteApi`), then the older v3 and legacy endpoints.
 
-### Intraday: Focus‑20 momentum (Intraday tab)
+### Also on the Intraday tab: first‑hour momentum rule
 
-The old Signals tab is gone. The Intraday tab now shows one rule, which held up in testing, run on your 20
-stocks (`scanner/momentum.py`), plus their 15‑min zones below it.
+Below the zone trades, the Intraday tab also shows a separate rule that is not zone based. It held up in
+testing and runs on your 20 stocks (`scanner/momentum.py`).
 
 * **Market first:** NIFTY's first hour (09:15–10:15) must close more than **+0.15%** above yesterday's close.
   If not, there are no trades that day.

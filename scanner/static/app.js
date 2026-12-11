@@ -1,14 +1,13 @@
 const $ = (s) => document.querySelector(s);
 const TABS = ["mine", "intraday", "btst", "weekly"];
 const state = { cat: TABS.includes(localStorage.cat) ? localStorage.cat : "mine", side: "all", status: null, flags: new Set(), q: "", data: {}, meta: null };
-const SECTIONS = [
-  ["in_zone", "demand", "In Demand Zone"],
-  ["in_zone", "supply", "In Supply Zone"],
-  ["bouncing", "demand", "Reacting from Demand"],
-  ["bouncing", "supply", "Reacting from Supply"],
-  ["approaching", "demand", "Approaching Demand"],
-  ["approaching", "supply", "Approaching Supply"],
+const SECTIONS = [          // zone trades grouped by what to do now
+  ["now", "Trade now · price is at a fresh / once-tested zone", "green"],
+  ["limit", "Place a limit order at the zone", "blue"],
+  ["watch", "Watch · reward below 1.5× risk", "muted"],
 ];
+const GROUP = (h) => (h.action === "BUY" || h.action === "SELL" ? "now" : h.action?.endsWith("LIMIT") ? "limit" : "watch");
+const cap = () => Math.max(1000, +localStorage.focusCap || 10000);
 const STATUS_LABEL = { in_zone: "IN", bouncing: "REACTING FROM", approaching: "APPROACHING" };
 const fmt = (n, d = 2) => (n == null ? "–" : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -59,20 +58,18 @@ function render() {
   const watch = new Set(window.Watch.list());
   const mineHits = (c) => (state.data[c]?.hits || []).filter((h) => watch.has(h.symbol));
   for (const c of ["intraday", "btst", "weekly"]) {
-    const n = mineHits(c).filter((h) => h.status === "in_zone").length;
+    const n = mineHits(c).filter((h) => GROUP(h) === "now").length;     // trades at a zone right now
     $(`#n-${c}`).textContent = n ? n : "";
   }
-  const nmo = window.Momentum.count();
-  if (nmo) $("#n-intraday").textContent = `${nmo} BUY`;
-  const btstValidated = (localStorage.btstView || "validated") === "validated";
+  const btstValidated = (localStorage.btstView || "zones") === "validated";
   if (btstValidated) { const nb = window.Btst.count(); $("#n-btst").textContent = nb ? nb : ""; }
   $("#btst-switch").classList.toggle("hidden", state.cat !== "btst");
-  document.querySelectorAll("[data-bview]").forEach((b) => b.classList.toggle("active", b.dataset.bview === (localStorage.btstView || "validated")));
+  document.querySelectorAll("[data-bview]").forEach((b) => b.classList.toggle("active", b.dataset.bview === (localStorage.btstView || "zones")));
   $("#n-mine").textContent = `${watch.size}/${window.Watch.MAX}`;
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.cat === state.cat));
   const tabs = $(".tabs"), act = $(".tabs button.active");    // keep the active tab visible when the row scrolls
   if (act && (act.offsetLeft + act.offsetWidth > tabs.scrollLeft + tabs.clientWidth || act.offsetLeft < tabs.scrollLeft)) tabs.scrollLeft = act.offsetLeft - 14;
-  $(".controls").classList.toggle("hidden", state.cat === "mine" || state.cat === "intraday" || (state.cat === "btst" && btstValidated) || !watch.size);
+  $(".controls").classList.toggle("hidden", state.cat === "mine" || (state.cat === "btst" && btstValidated) || !watch.size);
   if (state.cat === "mine") return window.MyStocks.render();
   if (state.cat === "btst" && btstValidated) return window.Btst.render();
   if (!d) return;
@@ -85,29 +82,28 @@ function render() {
     $("#updated").innerHTML = `${stale ? '<span style="color:var(--amber)">Delayed · </span>' : ""}Updated ${t.toLocaleString("en-IN", opts)}`;
   }
 
-  const filt = state.cat !== "intraday";       // intraday shows signals first and all zones of your stocks below
-  let hits = mineHits(state.cat).filter((h) => !filt ||
+  let hits = mineHits(state.cat).filter((h) =>
     (state.side === "all" || h.kind === state.side) &&
     (!state.status || h.status === state.status) &&
     [...state.flags].every((f) => h[f]) &&
     (!state.q || h.ticker.toLowerCase().includes(state.q)));
 
-  let html = state.cat === "intraday" ? window.Momentum.panel() : "";
+  const momentum = state.cat === "intraday"
+    ? `<div class="section"><span class="dot" style="background:var(--muted)"></span>Also: first‑hour momentum rule (not zone based)</div>` + window.Momentum.panel() : "";
   if (!watch.size) {
-    $("#list").innerHTML = html || `<div class="empty">Add up to ${window.Watch.MAX} stocks in <b>My 20</b>. Every tab shows only your stocks.</div>`;
-    return window.Momentum.bind();
+    $("#list").innerHTML = `<div class="empty">Add up to ${window.Watch.MAX} stocks in <b>My 20</b>. Every tab shows only your stocks.</div>`;
+    return;
   }
-  let zones = "";
-  for (const [st, kind, title] of SECTIONS) {
-    const group = hits.filter((h) => h.status === st && h.kind === kind);
+  let html = "";
+  for (const [g, title, color] of SECTIONS) {
+    const group = hits.filter((h) => GROUP(h) === g).sort((x, y) => (y.score - x.score));
     if (!group.length) continue;
-    zones += `<div class="section"><span class="dot" style="background:var(--${kind === "demand" ? "green" : "red"});opacity:${st === "approaching" ? .5 : 1}"></span>${title}<span class="count">${group.length}</span></div>`;
-    zones += group.map(card).join("");
+    html += `<div class="section"><span class="dot" style="background:var(--${color})"></span>${title}<span class="count">${group.length}</span></div>`;
+    html += group.map(card).join("");
   }
   const errs = (d.errors || []).filter((e) => watch.has(e.split(":").slice(0, 2).join(":")));
-  if (errs.length) zones += `<div class="empty">${errs.length} of your stocks failed to load: ${esc(errs.slice(0, 3).join("; "))}</div>`;
-  if (state.cat === "intraday") html += `<div class="section"><span class="dot" style="background:var(--muted)"></span>15‑min demand / supply zones</div>`;
-  $("#list").innerHTML = html + (zones || `<div class="empty">None of your stocks is in or near a zone right now.</div>`);
+  if (errs.length) html += `<div class="empty">${errs.length} of your stocks failed to load: ${esc(errs.slice(0, 3).join("; "))}</div>`;
+  $("#list").innerHTML = (html || `<div class="empty">No trade: none of your ${watch.size} stocks is at or near a fresh / once‑tested zone (base ≤ 2 candles) right now.</div>`) + momentum;
   document.querySelectorAll(".card[data-sym]").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.sym)));
   window.Momentum.bind();
 }
@@ -117,15 +113,17 @@ function card(h) {
   return `<div class="card ${h.kind} ${h.status}" data-sym="${esc(h.symbol)}">
     <div class="row"><span class="tk">${esc(h.ticker)}</span>
       <span><span class="px">₹${fmt(h.price)}</span><span class="chg ${chg}">${h.change_pct >= 0 ? "+" : ""}${fmt(h.change_pct)}%</span></span></div>
-    <span class="tag">${STATUS_LABEL[h.status]} ${h.kind.toUpperCase()} ZONE · ${h.pattern}</span>
+    <div><span class="pill ${h.action === "WATCH" ? "na" : h.kind === "demand" ? "pass" : "fail"}">${esc(h.action || "WATCH")}</span>
+      <span class="tag">${STATUS_LABEL[h.status]} ${h.kind.toUpperCase()} ZONE · ${h.pattern}</span></div>
     <div class="meta"><span>Zone <b>${fmt(h.zone_bottom)} – ${fmt(h.zone_top)}</b></span>
       <span>${h.status === "in_zone" ? "Inside" : `${fmt(Math.abs(h.distance_pct))}% away`}</span>
-      <span>${h.tests === 0 ? "Untested" : `Tested ${h.tests}x`}</span>
+      <span><b>${h.prior_tests ? "Tested once" : "Fresh"}</b></span><span>Base ${h.base_count}</span>
       ${h.vwap ? `<span>VWAP <b class="${h.vwap_ok ? "up" : "down"}">${fmt(h.vwap)}</b></span>` : ""}
       ${h.leg_volume ? `<span>Leg vol <b class="${h.leg_volume >= 1.5 ? "up" : ""}">${h.leg_volume}×</b></span>` : ""}</div>
     ${h.badges.length ? `<div class="badges">${h.badges.map((b) => `<span class="badge">${esc(b)}</span>`).join("")}</div>` : ""}
     <div class="plan"><div>Entry<b>${fmt(h.entry)}</b></div><div>Stop<b>${fmt(h.stop)}</b></div>
       <div>Target<b>${fmt(h.target)}</b></div><div>R:R<b>${h.rr ?? "–"}</b></div></div>
+    ${h.action !== "WATCH" && h.entry ? `<div class="muted small">Qty ${Math.floor(cap() / h.entry)} for ₹${fmt(cap(), 0)} · max loss ₹${fmt(Math.floor(cap() / h.entry) * Math.abs(h.entry - h.stop), 0)}</div>` : ""}
   </div>`;
 }
 
