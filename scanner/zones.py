@@ -1,6 +1,7 @@
 """Demand & supply zone detection.
 
-A zone is a *base* (1-2 small-bodied candles where price paused) followed by a
+A zone is a *base* (max 2 small-bodied candles right where the rally / drop starts; any earlier
+small candles are ignored) followed by a
 *leg-out*: either one explosive candle (body >= 60% of range, range >= k*ATR) or a run of
 2+ consecutive same-colour candles each with body >= 60% of range. The leg-out must also
 break structure: close beyond the previous swing high (demand) / swing low (supply).
@@ -30,7 +31,7 @@ class ZoneParams:
     base_body_ratio: float = 0.5    # base candle: body <= 50% of its range
     leg_body_ratio: float = 0.6     # leg candle: body >= 60% of range
     leg_atr_mult: float = 1.2       # leg candle: range >= 1.2 x ATR
-    max_base: int = 2               # max base candles; longer consolidations are rejected
+    max_base: int = 2               # base = last 1-2 small candles before the leg-out
     max_height_atr: float = 1.8     # skip zones taller than this (too vague)
     max_tests: int = 2              # drop zones price has returned to more than this many times
     min_leg_volume: float = 1.2     # leg-out volume >= 1.2 x avg of prior 20 candles (0 = off)
@@ -107,9 +108,12 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
         while j >= 0 and is_base[j] and (k - j) <= p.max_base:
             j -= 1
         nb = k - 1 - j
-        if nb < 1 or j < 0 or is_base[j]:   # no base, or base longer than max_base
+        if nb < 1:                              # no small candle right before the leg-out
             continue
-        b0, b1 = j + 1, k                       # base = [b0, b1)
+        b0, b1 = j + 1, k                       # base = max 2 small candles where the rally starts;
+        jj = j                                  # earlier small candles are ignored
+        while jj > 0 and is_base[jj]:
+            jj -= 1                             # leg-in = last big candle before the quiet area
         bull = bool(green[k])
         if not bull and not red[k]:
             continue
@@ -133,13 +137,13 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
                 continue
             prox = np.maximum(o[b0:b1], c[b0:b1]).max()
             dist = min(l[b0:b1].min(), l[k])
-            kind, pattern = "demand", ("RBR" if c[j] > o[j] else "DBR")
+            kind, pattern = "demand", ("RBR" if c[jj] > o[jj] else "DBR")
         else:
             if c[end] >= l[b0:b1].min():
                 continue
             prox = np.minimum(o[b0:b1], c[b0:b1]).min()
             dist = max(h[b0:b1].max(), h[k])
-            kind, pattern = "supply", ("RBD" if c[j] > o[j] else "DBD")
+            kind, pattern = "supply", ("RBD" if c[jj] > o[jj] else "DBD")
         height = abs(prox - dist)
         if height <= 0 or height > p.max_height_atr * a[k]:
             continue

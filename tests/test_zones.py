@@ -46,10 +46,29 @@ def _dbr_with_base(n_base):
     return [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
 
 
-def test_base_limited_to_two_candles():
+def test_base_is_last_two_small_candles():
     assert _dbr_with_base(1)[0].base_count == 1
     assert _dbr_with_base(2)[0].base_count == 2
-    assert _dbr_with_base(3) == []         # 3 base candles: rejected, not truncated to 2
+    z = _dbr_with_base(4)[0]               # only the 2 small candles where the rally starts are the base
+    assert z.base_count == 2 and z.pattern == "DBR"
+
+
+def test_reference_chart_zone_at_start_of_green_candles():
+    # user's reference chart: drop, ~7 small candles, strong green + explosive green closing above the swing high
+    chart = [
+        (85.0, 86.0, 80.0, 82.0), (82.0, 92.5, 81.5, 92.0), (92.0, 97.5, 91.5, 97.0), (97.0, 98.0, 95.0, 95.5),
+        (95.5, 101.0, 95.0, 99.0), (99.0, 101.0, 94.5, 95.0),
+        (95.0, 95.5, 87.5, 88.0), (88.0, 89.5, 85.5, 86.0), (86.0, 87.5, 83.0, 84.5), (85.0, 86.0, 81.5, 82.0),
+        (82.0, 83.5, 80.5, 82.1), (82.3, 82.6, 80.8, 81.0), (80.8, 83.2, 79.5, 83.0), (83.0, 88.0, 82.8, 84.0),
+        (84.0, 84.6, 83.0, 84.3), (84.8, 85.5, 83.3, 84.1), (84.2, 84.6, 84.0, 84.4),   # all small: quiet area
+        (84.4, 90.0, 84.0, 89.5, 3000), (89.5, 106.0, 89.0, 104.0, 5000),
+        (104.0, 108.0, 98.0, 101.0), (101.0, 104.0, 99.5, 103.5), (103.5, 107.0, 102.5, 105.0),
+    ]
+    z = [z for z in detect_zones(bars(noise(30, 84) + chart)) if z.kind == "demand"]
+    assert len(z) == 1
+    z = z[0]
+    assert z.base_count == 2 and z.leg_count == 2 and z.bos_level == pytest.approx(101.0)
+    assert z.proximal == pytest.approx(84.8) and z.distal == pytest.approx(83.3)   # where the green candles start
 
 
 def test_prior_tests_fresh_or_single():
