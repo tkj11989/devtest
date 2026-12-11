@@ -1,0 +1,6 @@
+# Copy to watchlist.txt to scan your own list (otherwise NIFTY 50 is used).
+# One symbol per line; "NSE:" is added if you leave it out.
+RELIANCE
+HDFCBANK
+NSE:TATAPOWER
+NSE:IRCTC

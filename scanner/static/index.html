@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1419">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Zone Scanner</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5" fill="#f0616d" opacity=".85"/><rect x="3" y="15" width="18" height="5" rx="1.5" fill="#2ebd85" opacity=".85"/><path d="M5 17 9 12l3 3 4-6 3 4" stroke="#e7ecf1" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>Zone Scanner</h1>
+  </div>
+  <div class="status"><span id="updated">Loading…</span>
+    <button id="refresh" class="icon-btn" aria-label="Refresh scan">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<div id="demo" class="demo hidden">DEMO DATA. Prices are synthetic, not real market prices.</div>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" data-cat="intraday" class="active">Intraday <b id="n-intraday"></b></button>
+  <button role="tab" data-cat="btst">BTST <b id="n-btst"></b></button>
+  <button role="tab" data-cat="weekly">Weekly <b id="n-weekly"></b></button>
+</nav>
+
+<div class="controls">
+  <p id="hint" class="hint"></p>
+  <div class="chips" id="side-chips">
+    <button data-side="all" class="chip active">All</button>
+    <button data-side="demand" class="chip">Demand</button>
+    <button data-side="supply" class="chip">Supply</button>
+    <span class="sep"></span>
+    <button data-status="in_zone" class="chip">In zone</button>
+    <button data-status="bouncing" class="chip">Reacting</button>
+    <button data-status="approaching" class="chip">Approaching</button>
+  </div>
+  <input id="search" type="search" placeholder="Search stock" autocomplete="off">
+</div>
+
+<main id="list"></main>
+
+<footer class="disclaimer">Zones are computed automatically from price action. This is a screening aid, not investment advice. Always confirm on the chart and use a stop-loss.</footer>
+
+<div id="sheet" class="sheet hidden" aria-modal="true" role="dialog">
+  <div class="sheet-backdrop"></div>
+  <div class="sheet-body">
+    <div class="sheet-handle"></div>
+    <div id="sheet-content"></div>
+  </div>
+</div>
+
+<div id="login" class="sheet hidden">
+  <div class="sheet-backdrop"></div>
+  <div class="sheet-body">
+    <h2>Access token</h2>
+    <p class="muted">Enter the SCANNER_TOKEN from your server's .env file.</p>
+    <input id="token-input" type="password" placeholder="Token">
+    <button id="token-save" class="primary">Unlock</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,4 +1,88 @@
-# Personal Algo Trading System — Zerodha + Fyers
+# Trading Tools — Zerodha + Fyers
+
+This repo has two parts:
+
+1. **Zone Scanner app** (`scanner/`): a mobile app that lists stocks sitting in or near
+   **demand / supply zones**, grouped for **Intraday**, **BTST** and **Weekly** trades.
+2. **Algo trading system** (`algo/`): a backtester plus a paper/live order engine (further below).
+
+---
+
+# Zone Scanner (mobile app)
+
+<p>
+<img src="docs/screenshots/intraday.png" width="220">
+<img src="docs/screenshots/detail.png" width="220">
+<img src="docs/screenshots/weekly.png" width="220">
+</p>
+
+A small Python server scans your stock list every 5 minutes during market hours, using
+Fyers (or Zerodha) candles. You open it on your phone as an app. Stocks are highlighted by category:
+
+| Section | Meaning |
+|---|---|
+| 🟢 **In Demand Zone** / 🔴 **In Supply Zone** | price is inside the zone now |
+| **Reacting from Demand / Supply** | touched the zone in the last 3 candles and is moving away in the expected direction |
+| **Approaching Demand / Supply** | within ~1 ATR of the zone |
+
+| Tab | Zone timeframe | Trend filter | Extra rules |
+|---|---|---|---|
+| **Intraday** | 15 min (last 20 days) | daily EMA20 | both sides |
+| **BTST** | 60 min (last 70 days) | daily EMA20 | demand only + close in top 40% of day's range. Check after 2:45 PM |
+| **Weekly** | daily (last ~14 months) | weekly EMA10 | both sides, swing of 1–2 weeks |
+
+Each card shows the zone range, pattern, how many times the zone has been tested, an entry,
+a stop (beyond the zone), a target (the nearest opposite zone) and the risk:reward. Tap a card
+to open a chart with the zones drawn on it.
+
+### How zones are detected (`scanner/zones.py`)
+
+* **Base** = 1–5 candles with body ≤ 50% of their range (price paused).
+* **Leg-out** = a candle with body ≥ 60% of its range and range ≥ 1.2× ATR that closes beyond the base.
+* Rally out of the base gives a **demand** zone (DBR / RBR). A drop out of the base gives a
+  **supply** zone (RBD / DBD).
+* Demand zone = highest base body (proximal) down to the lowest low (distal). Supply is the mirror.
+* Each return of price into the zone counts as a **test**. A close beyond the distal line
+  **breaks** the zone and removes it.
+* **Score (0–100)**: leg strength 30, freshness 25, few base candles 15, reversal pattern 10,
+  higher-timeframe trend agreement 20.
+
+All the thresholds are in `ZoneParams` and `CATEGORIES` (`scanner/scan.py`), so you can tune them.
+
+### Run it
+
+```bash
+pip install -r requirements.txt
+python -m scanner serve --demo           # try it now with synthetic data (no login)
+```
+Open `http://localhost:8000` (or `http://<your-PC-IP>:8000` from your phone on the same Wi-Fi).
+
+With real data:
+```bash
+cp .env.example .env                     # Fyers keys + SCANNER_TOKEN
+python -m algo login fyers               # once each morning (token expires daily)
+python -m scanner serve                  # app + auto-scan every 5 min in market hours
+python -m scanner scan btst              # or print one scan in the terminal
+```
+To scan your own stocks, copy `scanner/watchlist.example.txt` to `scanner/watchlist.txt`.
+The default list is NIFTY 50. The first scan of 50 stocks takes about a minute because of API rate limits.
+After that, results are cached.
+
+### Put it on your phone
+
+* **Android (Chrome):** open the URL, then menu ⋮ → *Add to Home screen*.
+* **iPhone (Safari):** open the URL, then Share → *Add to Home Screen*.
+
+It opens full-screen like a normal app. To use it **away from home Wi-Fi**, run the server on a
+small cloud VPS or on your PC with [Tailscale](https://tailscale.com) (free), and set
+`SCANNER_TOKEN` so only you can open it. A VPS with a static IP also covers the static-IP
+requirement if you later place orders through the API.
+
+> Zones are a screening aid, not advice. Confirm on the chart and always use a stop-loss.
+
+---
+
+# Algo Trading System
 
 Python system for backtesting and running rule-based strategies on NSE/BSE through
 **Zerodha Kite Connect** and **Fyers API v3**, with paper trading and risk controls.
