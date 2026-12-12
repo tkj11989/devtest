@@ -188,9 +188,16 @@ def test_demo_scan_end_to_end():
                 assert h["rr"] is None or h["rr"] < 15     # min-risk floor prevents absurd R:R
                 assert h["base_count"] <= 2 and h["prior_tests"] <= 1
                 assert h["freshness"] == ("fresh" if h["prior_tests"] == 0 else "single")
-                ok = h["rr"] is not None and h["rr"] >= 1.5
                 side = "BUY" if h["kind"] == "demand" else "SELL"
-                assert h["action"] == ("WATCH" if not ok else side + " LIMIT" if h["status"] == "approaching" else side)
+                assert h["trend"] == ("up" if h["kind"] == "demand" else "down")      # HTF trend is a hard filter
+                ok = h["net_rr"] is not None and h["net_rr"] >= 1.8
+                if not ok:
+                    assert h["action"] in ("NO_TRADE", "SKIP_FEE_DRAG")
+                elif h["trigger"]:
+                    assert h["action"] == side and h["status"] != "approaching"
+                else:
+                    assert h["action"] == ("WATCH" if h["status"] == "approaching" else "SETUP_READY")
+                assert "LIMIT" not in h["action"]
                 if cat == "btst":
                     assert h["kind"] == "demand" and "Strong close" in h["badges"]
                     assert h["vwap_rel"] != "against"
@@ -283,3 +290,49 @@ def test_no_small_candle_last_red_candle_is_the_base():
 def test_leg_out_must_close_above_previous_high_not_just_wick():
     leg = [(97.4, 99.5, 97.3, 99.4, 3000), (99.4, 100.9, 99.3, 100.4)]   # wick 100.9 crosses 100.5, close 100.4 does not
     assert _dbr_leg(leg) == []
+
+
+# ---- confirmation, HTF filter and cost-aware R:R (scanner/scan.py) ----
+from scanner.scan import confirmation, net_rr, round_trip_cost
+
+
+def _demand_zone():
+    return Zone("demand", "DBR", proximal=100.0, distal=99.0, formed_at=None, formed_idx=0, base_count=1, leg_strength=2.0)
+
+
+def test_no_confirmation_while_price_just_sits_in_zone():
+    df = bars(noise(10, 103) + [(101, 101.2, 99.8, 100.0), (100.0, 100.2, 99.6, 99.9)])   # in zone, closes inside
+    assert confirmation(df, _demand_zone(), a=1.0) is None
+
+
+def test_confirmation_close_back_above_proximal():
+    df = bars(noise(10, 103) + [(101, 101.2, 99.8, 99.9), (99.9, 100.8, 99.7, 100.6)])    # dipped in, closed back above
+    assert confirmation(df, _demand_zone(), a=1.0) == "reclaim"
+
+
+def test_confirmation_wick_rejection_then_break_of_prior_highs():
+    rows = noise(10, 103) + [(100.9, 101.0, 99.5, 100.7),     # touch: lower wick 1.2 of 1.5 range (80%)
+                             (100.7, 101.1, 100.4, 100.9),
+                             (100.9, 101.6, 100.8, 101.5)]    # closes above the prior 2 highs (101.1)
+    assert confirmation(bars(rows), _demand_zone(), a=1.0) == "breakout"
+
+
+def test_close_below_distal_buffer_cancels_setup():
+    rows = noise(10, 103) + [(100, 100.1, 98.5, 98.6), (98.6, 100.8, 98.5, 100.6)]       # closed 98.6 < 99 - 0.25
+    assert confirmation(bars(rows), _demand_zone(), a=1.0) is None
+
+
+def test_supply_mirror():
+    z = Zone("supply", "RBD", proximal=100.0, distal=101.0, formed_at=None, formed_idx=0, base_count=1, leg_strength=2.0)
+    rows = noise(10, 97) + [(99, 100.2, 98.8, 100.1), (100.1, 100.3, 99.2, 99.4)]          # poked in, closed back below
+    assert confirmation(bars(rows), z, a=1.0) == "reclaim"
+
+
+def test_net_rr_accounts_for_costs():
+    # delivery trade, Rs10k: 2% target / 1% stop is 2R gross but well under 1.8 after ~Rs69 costs + slippage
+    gross = (102 - 100) / (100 - 99)
+    net = net_rr(100, 99, 102, 1, "weekly")
+    assert gross == 2 and net < 1.0
+    assert round_trip_cost(100, 102, 1, "weekly") > 60          # Rs20 x 2 brokerage + 0.1% STT x 2 + slippage
+    assert net_rr(100, 99, 102, 1, "intraday") > net           # intraday charges are much lower
+    assert net_rr(100, 95, 112, 1, "weekly") >= 1.8            # wide swing plan survives the costs

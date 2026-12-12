@@ -1,6 +1,6 @@
 # Zone Scanner: every rule built into the app
 
-Status as of 12 Dec 2026. The live app runs `master` (PR #9). The zone changes in **PR #10 (not merged yet)** are
+Status as of 12 Dec 2026 (confirmation, HTF filter and cost‑aware R:R added). The live app runs `master` (PR #9). The zone changes in **PR #10 (not merged yet)** are
 marked **[PR #10]**. Rules that exist **only in the backtest scripts** are listed in section 9.
 
 ---
@@ -76,18 +76,33 @@ Demand is described below. **Supply is the exact mirror** (red candles, previous
 * **Approaching:** within the tab's approach distance (below) on the right side.
 * Anything else is not shown as a setup. One zone per side per stock (best status, then best score).
 
+**Higher‑timeframe trend is a hard filter** **[PR #10]**
+* Demand (long) setups only when the HTF trend is **up**: close above the HTF EMA and the EMA rising over the last
+  5 candles. Supply (short) only when it is **down**. Neutral trend → no setup. (Setting `require_htf_trend`.)
+* HTF = daily EMA20 for the 15‑min and 60‑min tabs, weekly EMA10 for the daily tab. The score only ranks valid setups.
+
+**Confirmation before any trade (no blind limit orders)** **[PR #10]**
+Demand (supply is the mirror):
+* The zone was touched in the **last 3 closed candles**, with no close below **distal − 0.25 ATR** in that window, and
+* the **last closed candle** confirms, either:
+  * **close back above the proximal line** (that candle or the one before was at/below it), or
+  * **close above the high of the prior 2 candles**, after a touch candle whose **lower wick ≥ 35%** of its range.
+
 **Plan**
-* **Entry:** current price if in zone / reacting; the zone's proximal line if approaching.
-* **Stop:** 0.25 ATR beyond the distal line, and never closer than 0.5 ATR to the entry.
+* **Entry:** current price after the confirming close (approaching zones: the proximal line, plan only).
+* **Stop:** **distal − 0.35 ATR** of the zone's timeframe, and never closer than **0.75 ATR** to the entry.
 * **Target:** nearest opposite zone; else the 60‑candle swing high/low if it is more than 1R away; else 2R.
-  Capped at a typical move for the tab (below).
-* **R:R** = target distance ÷ stop distance.
+  Capped at a typical move for the tab (below). No fixed 1% / 2% levels.
+* **Net R:R** = (reward − round‑trip costs) ÷ (risk + round‑trip costs) for a ₹10,000 trade, costs as in section 8
+  (intraday or delivery charges + 0.05% slippage each side). Must be **≥ 1.8**.
 
 **Action label** **[PR #10]**
-* **BUY / SELL**: price is in the zone or reacting, and R:R ≥ 1.5.
-* **BUY LIMIT / SELL LIMIT**: price is approaching, R:R ≥ 1.5 (order at the proximal line).
-* **WATCH**: R:R below 1.5.
-* Card shows quantity and maximum loss for your capital per trade (default ₹10,000).
+* **BUY / SELL**: confirmed (above) and net R:R ≥ 1.8.
+* **SETUP READY**: price is at the zone, net R:R ≥ 1.8, waiting for the confirming close.
+* **WATCH**: price is approaching the zone.
+* **SKIP · FEES** (`SKIP_FEE_DRAG`): gross R:R ≥ 1.8 but costs push net R:R below 1.8.
+* **NO TRADE**: R:R too low even before costs.
+* Card shows quantity and maximum loss for your capital per trade (default ₹10,000) on BUY / SELL only.
 
 **Score (0–100), used for sorting only**
 leg strength 20 · freshness 20 (fresh 20, tested once 10) · base candles 10 (1 = 10, 2 = 8) · reversal pattern 5

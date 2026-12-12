@@ -42,13 +42,20 @@ Stocks are highlighted by category:
 
 **Trades come from the zones**, for your 20 stocks only. Each tab groups them by what to do:
 
-* **Trade now (BUY / SELL):** price is inside the zone or reacting from it in the last 3 candles.
-* **Place a limit order (BUY LIMIT / SELL LIMIT):** price is close to the zone. The entry is the zone's proximal line.
-* **Watch:** the zone qualifies, but the target is less than 1.5× the risk, so it is not a trade.
+* **Confirmed (BUY / SELL):** the zone was touched in the last 3 candles and the last closed candle confirmed the
+  reversal: it closed back above the zone's top (demand), or closed above the prior 2 candles' high after a touch
+  candle with a lower wick ≥ 35% of its range. Supply is the mirror. There are no blind limit orders.
+* **Setup ready:** price is at the zone; wait for that confirming close.
+* **Watch:** price is approaching the zone.
+* **Skipped:** the reward after costs and slippage is less than 1.8× the risk after costs (SKIP · FEES), or the
+  setup is too small even before costs (NO TRADE).
+
+Only **with‑trend** setups are shown: demand when the higher‑timeframe trend is up (close above its EMA and the EMA
+rising), supply when it is down. The stop is 0.35 ATR beyond the zone (at least 0.75 ATR from the entry).
 
 A zone is only traded when its **base is 1–2 candles** and it is **fresh** (price has not come back to it
 before) or **tested once** before the current visit. Each card shows the zone, Fresh / Tested once, base
-candles, entry, stop (beyond the zone), target (nearest opposite zone), R:R and the quantity and maximum loss
+candles, entry, stop (beyond the zone), target (nearest opposite zone), net R:R and the quantity and maximum loss
 for your capital per trade (₹10,000 by default). Tap a card to open a chart with the zones drawn on it.
 
 ### How zones are detected (`scanner/zones.py`)
@@ -76,7 +83,7 @@ for your capital per trade (₹10,000 by default). Tap a card to open a chart wi
   ≤ 0.7 ATR, meaning big orders absorbed the other side.
 * **Score (0–100)**: leg strength 20, freshness 20, base candles 10 (1 = 10, 2 = 8), reversal pattern 5,
   higher-timeframe trend 15, leg-out volume 15, VWAP agreement 15.
-* **Stop** = beyond the distal line by 0.25 ATR, and never closer than 0.5 ATR to the entry. **Target** = nearest
+* **Stop** = beyond the distal line by 0.35 ATR, and never closer than 0.75 ATR to the entry. **Target** = nearest
   opposite zone (else recent swing, else 2R), capped at a typical move for the timeframe.
 * App filters **VWAP ✓** (VWAP supports the trade) and **Volume ✓** (leg-out volume ≥ 1.5× or absorption).
 

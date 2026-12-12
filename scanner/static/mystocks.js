@@ -145,7 +145,8 @@
     const zrow = (z) => `<tr class="${z.kind}"><td>${z.kind === "demand" ? "Demand" : "Supply"}</td><td>${fmt(z.bottom)}–${fmt(z.top)}</td>
       <td>${ST[z.status] || `${fmt(Math.abs(z.distance_pct))}%`}</td><td>${z.pattern}</td><td>${z.prior_tests ? "once" : "fresh"}</td><td>${Math.round(z.score)}</td></tr>`;
     const setups = (t.setups || []).map((h) => `<div class="plan"><div>${h.kind === "demand" ? "Buy" : "Sell"} entry<b>${fmt(h.entry)}</b></div>
-      <div>Stop<b>${fmt(h.stop)}</b></div><div>Target<b>${fmt(h.target)}</b></div><div>R:R<b>${h.rr ?? "–"}</b></div></div>`).join("");
+      <div>Stop<b>${fmt(h.stop)}</b></div><div>Target<b>${fmt(h.target)}</b></div><div>Net R:R<b>${h.net_rr ?? "–"}</b></div></div>
+      <div class="muted small">${esc((h.action || "").replaceAll("_", " "))}</div>`).join("");
     $("#sheet-content").innerHTML = `
       <div class="row"><h2>${esc(f.ticker)}</h2><span class="px">₹${fmt(t.price)}</span></div>
       <div class="seg">${TF.map(([k, label, tf]) => `<button data-mtf="${k}" class="${k === S.tf ? "active" : ""}" ${f.tf[k] ? "" : "disabled"}>${label} · ${tf}</button>`).join("")}</div>

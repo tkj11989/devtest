@@ -24,7 +24,87 @@ CATEGORIES = {
 }
 STATUS_ORDER = {"in_zone": 0, "bouncing": 1, "approaching": 2}
 MAX_PRIOR_TESTS = 1      # trade only fresh zones (0) or zones tested once before (1)
-MIN_RR = 1.5             # below this the setup is shown as WATCH, not a trade
+
+# Trade rules (change here; tests and the backtest read the same values)
+SETTINGS = {
+    "require_htf_trend": True,   # demand only in a higher-timeframe uptrend, supply only in a downtrend
+    "confirm_lookback": 3,       # the zone must have been touched within the last N closed candles
+    "invalid_atr": 0.25,         # a close beyond distal -/+ this x ATR inside the window cancels the setup
+    "wick_min": 0.35,            # rejection candle: lower (demand) / upper (supply) wick >= 35% of its range
+    "break_bars": 2,             # alternative trigger: close beyond the high / low of the prior 2 candles
+    "stop_atr": 0.35,            # stop = distal -/+ 0.35 x ATR of the zone's timeframe
+    "min_stop_atr": 0.75,        # ...but never closer than 0.75 x ATR to the entry (normal noise)
+    "min_net_rr": 1.8,           # reward:risk after round-trip costs and slippage
+    "cost_capital": 10000,       # trade size used to estimate costs (Rs)
+    "slippage_pct": 0.05,        # per side
+}
+ACTIONS_TRADE = ("BUY", "SELL")
+
+
+def confirmation(df: pd.DataFrame, z: Zone, a: float, st: dict | None = None) -> str | None:
+    """Has the last CLOSED candle confirmed a reversal from the zone? Returns the trigger name or None.
+    Demand: the zone was touched within the last N candles with no close below distal - 0.25 ATR, and either
+      'reclaim'  - the last candle closes back above the proximal line (it, or the candle before, was at/below it), or
+      'breakout' - the last candle closes above the high of the prior 2 candles, after a touch candle whose lower
+                   wick is >= 35% of its range.
+    Supply is the mirror."""
+    st = {**SETTINGS, **(st or {})}
+    n = st["confirm_lookback"]
+    if len(df) < max(n, st["break_bars"]) + 1:
+        return None
+    w = df.iloc[-n:]
+    last, prev = df.iloc[-1], df.iloc[-2]
+    rng = (w["high"] - w["low"]).replace(0, float("nan"))
+    if z.kind == "demand":
+        touched = w["low"] <= z.proximal
+        if not touched.any() or (w["close"] < z.distal - st["invalid_atr"] * a).any():
+            return None
+        if last["close"] > z.proximal and (last["low"] <= z.proximal or prev["close"] <= z.proximal):
+            return "reclaim"
+        wick = (w[["open", "close"]].min(axis=1) - w["low"]) / rng
+        prior_high = df["high"].iloc[-1 - st["break_bars"]:-1].max()
+        if (touched & (wick >= st["wick_min"])).any() and last["close"] > prior_high and last["close"] > z.proximal:
+            return "breakout"
+    else:
+        touched = w["high"] >= z.proximal
+        if not touched.any() or (w["close"] > z.distal + st["invalid_atr"] * a).any():
+            return None
+        if last["close"] < z.proximal and (last["high"] >= z.proximal or prev["close"] >= z.proximal):
+            return "reclaim"
+        wick = (w["high"] - w[["open", "close"]].max(axis=1)) / rng
+        prior_low = df["low"].iloc[-1 - st["break_bars"]:-1].min()
+        if (touched & (wick >= st["wick_min"])).any() and last["close"] < prior_low and last["close"] < z.proximal:
+            return "breakout"
+    return None
+
+
+def round_trip_cost(entry: float, exit_: float, side: int, category: str, st: dict | None = None) -> float:
+    """Estimated round-trip cost in Rs for a trade of SETTINGS['cost_capital']: charges + slippage both sides.
+    Intraday is billed as intraday; BTST and Weekly as delivery."""
+    st = {**SETTINGS, **(st or {})}
+    if entry <= 0:
+        return 0.0
+    q = st["cost_capital"] / entry
+    buy, sell = (entry, exit_) if side == 1 else (exit_, entry)
+    if category == "intraday":
+        from .intraday.backtest import intraday_costs
+        fees = intraday_costs(buy * q, sell * q)
+    else:
+        from .btst.config import DEFAULTS
+        from .btst.costs import round_trip
+        fees = round_trip(buy, sell, q, DEFAULTS["costs"])["total"]
+    return fees + (entry + exit_) * q * st["slippage_pct"] / 100
+
+
+def net_rr(entry: float, stop: float, target: float | None, side: int, category: str,
+           st: dict | None = None) -> float | None:
+    """(reward - costs) / (risk + costs) for one trade of cost_capital rupees."""
+    if not target or entry <= 0 or entry == stop:
+        return None
+    q = {**SETTINGS, **(st or {})}["cost_capital"] / entry
+    reward = abs(target - entry) * q - round_trip_cost(entry, target, side, category, st)
+    risk = abs(entry - stop) * q + round_trip_cost(entry, stop, side, category, st)
+    return round(reward / risk, 2) if risk > 0 else None
 
 
 def _status(z: Zone, price: float, a: float, n: int, approach_atr: float) -> str | None:
@@ -53,9 +133,10 @@ def _day_stats(daily_raw: pd.DataFrame) -> dict:
     }
 
 
-def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
+def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, settings: dict | None = None):
     """Returns (hits, context) where context has candles+zones for charting."""
     cfg = CATEGORIES[category]
+    st_ = {**SETTINGS, **(settings or {})}
     tf, now = cfg["tf"], data.now()
     raw = data.candles(symbol, tf)
     daily_raw = raw if tf == "D" else data.candles(symbol, "D")
@@ -86,6 +167,9 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
         prior = prior_tests(z, len(df))
         if prior > MAX_PRIOR_TESTS:
             continue
+        aligned = (z.kind == "demand" and htf_trend == "up") or (z.kind == "supply" and htf_trend == "down")
+        if st_["require_htf_trend"] and not aligned:
+            continue                            # hard filter: no counter-trend (or neutral-trend) setups
         vrel = vwap_relation(z, price, vw)
         if cfg.get("require_vwap") and vrel == "against":
             continue                            # BTST: must hold above VWAP
@@ -104,23 +188,21 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
         if day["vol_ratio"] >= 1.5:
             badges.append(f"Day vol {day['vol_ratio']:.1f}x")
         badges.append("Fresh" if prior == 0 else "Tested once")
-        if (z.kind == "demand" and htf_trend == "up") or (z.kind == "supply" and htf_trend == "down"):
+        if aligned:
             badges.append("With trend")
 
-        buf = 0.25 * a              # stop buffer beyond the distal line
+        trigger = confirmation(df, z, a, st_) if st != "approaching" else None
+        sgn = 1 if z.kind == "demand" else -1
+        entry = price if st != "approaching" else z.proximal      # approaching: the plan if the zone is reached
+        stop = z.distal - sgn * st_["stop_atr"] * a                # volatility-scaled stop beyond the zone
+        if abs(entry - stop) < st_["min_stop_atr"] * a:
+            stop = entry - sgn * st_["min_stop_atr"] * a
         if z.kind == "demand":
-            entry = price if st != "approaching" else z.proximal
-            stop = z.distal - buf
             opp = [x.proximal for x in zones if x.kind == "supply" and x.proximal > entry]
             target = min(opp) if opp else None
         else:
-            entry = price if st != "approaching" else z.proximal
-            stop = z.distal + buf
             opp = [x.proximal for x in zones if x.kind == "demand" and x.proximal < entry]
             target = max(opp) if opp else None
-        min_risk = 0.5 * a                   # never quote a stop tighter than half an ATR
-        if abs(entry - stop) < min_risk:
-            stop = entry - min_risk if z.kind == "demand" else entry + min_risk
         risk = abs(entry - stop)
         if target is None and risk > 0:      # no opposite zone: recent swing extreme, else 2R
             recent = df.iloc[-60:]
@@ -133,13 +215,18 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
         if target is not None and max_move and abs(target - entry) > max_move:
             target = entry + max_move if z.kind == "demand" else entry - max_move
         rr = round(abs(target - entry) / risk, 2) if target and risk > 0 else None
-        side = "BUY" if z.kind == "demand" else "SELL"
-        if rr is None or rr < MIN_RR:
-            action = "WATCH"
+        nrr = net_rr(entry, stop, target, sgn, category, st_)
+        if nrr is None or nrr < st_["min_net_rr"]:
+            action = "SKIP_FEE_DRAG" if rr and rr >= st_["min_net_rr"] else "NO_TRADE"
+        elif trigger:
+            action = "BUY" if z.kind == "demand" else "SELL"       # confirmed reversal from the zone
         elif st == "approaching":
-            action = f"{side} LIMIT"           # wait for price to come to the zone
+            action = "WATCH"                   # not at the zone yet
         else:
-            action = side                      # price is at the zone now
+            action = "SETUP_READY"             # at the zone, waiting for a confirming close
+        if trigger:
+            badges.append("Confirmed: " + ("close back above zone" if trigger == "reclaim" and sgn == 1 else
+                                          "close back below zone" if trigger == "reclaim" else "wick + breakout"))
 
         hit = {
             "symbol": symbol, "ticker": symbol.split(":", 1)[1], "price": round(price, 2),
@@ -151,7 +238,8 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None):
             "leg_count": z.leg_count, "bos_level": round(z.bos_level, 2) if z.bos_level is not None else None,
             "score": z.score, "trend": htf_trend, "formed_at": z.formed_at.isoformat(),
             "entry": round(entry, 2), "stop": round(stop, 2),
-            "target": round(target, 2) if target else None, "rr": rr, "badges": badges,
+            "target": round(target, 2) if target else None, "rr": rr, "net_rr": nrr, "trigger": trigger,
+            "badges": badges,
             "vwap": round(vw, 2) if vw else None, "vwap_rel": vrel,
             "leg_volume": round(z.leg_volume, 2) if z.leg_volume is not None else None,
             "absorption": absorbed,

@@ -2,11 +2,13 @@ const $ = (s) => document.querySelector(s);
 const TABS = ["mine", "intraday", "btst", "weekly"];
 const state = { cat: TABS.includes(localStorage.cat) ? localStorage.cat : "mine", side: "all", status: null, flags: new Set(), q: "", data: {}, meta: null };
 const SECTIONS = [          // zone trades grouped by what to do now
-  ["now", "Trade now · price is at a fresh / once-tested zone", "green"],
-  ["limit", "Place a limit order at the zone", "blue"],
-  ["watch", "Watch · reward below 1.5× risk", "muted"],
+  ["now", "Confirmed · candle closed back out of the zone", "green"],
+  ["ready", "At the zone · wait for a confirming close", "amber"],
+  ["watch", "Approaching a zone", "blue"],
+  ["skip", "Skipped · reward too small after costs", "muted"],
 ];
-const GROUP = (h) => (h.action === "BUY" || h.action === "SELL" ? "now" : h.action?.endsWith("LIMIT") ? "limit" : "watch");
+const GROUP = (h) => ({ BUY: "now", SELL: "now", SETUP_READY: "ready", WATCH: "watch" }[h.action] || "skip");
+const ACTION_LABEL = { BUY: "BUY", SELL: "SELL", SETUP_READY: "SETUP READY", WATCH: "WATCH", SKIP_FEE_DRAG: "SKIP · FEES", NO_TRADE: "NO TRADE" };
 const cap = () => Math.max(1000, +localStorage.focusCap || 10000);
 const STATUS_LABEL = { in_zone: "IN", bouncing: "REACTING FROM", approaching: "APPROACHING" };
 const fmt = (n, d = 2) => (n == null ? "–" : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -113,7 +115,7 @@ function card(h) {
   return `<div class="card ${h.kind} ${h.status}" data-sym="${esc(h.symbol)}">
     <div class="row"><span class="tk">${esc(h.ticker)}</span>
       <span><span class="px">₹${fmt(h.price)}</span><span class="chg ${chg}">${h.change_pct >= 0 ? "+" : ""}${fmt(h.change_pct)}%</span></span></div>
-    <div><span class="pill ${h.action === "WATCH" ? "na" : h.kind === "demand" ? "pass" : "fail"}">${esc(h.action || "WATCH")}</span>
+    <div><span class="pill ${GROUP(h) === "now" ? (h.kind === "demand" ? "pass" : "fail") : GROUP(h) === "ready" ? "warn" : "na"}">${esc(ACTION_LABEL[h.action] || h.action)}</span>
       <span class="tag">${STATUS_LABEL[h.status]} ${h.kind.toUpperCase()} ZONE · ${h.pattern}</span></div>
     <div class="meta"><span>Zone <b>${fmt(h.zone_bottom)} – ${fmt(h.zone_top)}</b></span>
       <span>${h.status === "in_zone" ? "Inside" : `${fmt(Math.abs(h.distance_pct))}% away`}</span>
@@ -122,8 +124,8 @@ function card(h) {
       ${h.leg_volume ? `<span>Leg vol <b class="${h.leg_volume >= 1.5 ? "up" : ""}">${h.leg_volume}×</b></span>` : ""}</div>
     ${h.badges.length ? `<div class="badges">${h.badges.map((b) => `<span class="badge">${esc(b)}</span>`).join("")}</div>` : ""}
     <div class="plan"><div>Entry<b>${fmt(h.entry)}</b></div><div>Stop<b>${fmt(h.stop)}</b></div>
-      <div>Target<b>${fmt(h.target)}</b></div><div>R:R<b>${h.rr ?? "–"}</b></div></div>
-    ${h.action !== "WATCH" && h.entry ? `<div class="muted small">Qty ${Math.floor(cap() / h.entry)} for ₹${fmt(cap(), 0)} · max loss ₹${fmt(Math.floor(cap() / h.entry) * Math.abs(h.entry - h.stop), 0)}</div>` : ""}
+      <div>Target<b>${fmt(h.target)}</b></div><div>Net R:R<b>${h.net_rr ?? "–"}</b></div></div>
+    ${GROUP(h) === "now" && h.entry ? `<div class="muted small">Qty ${Math.floor(cap() / h.entry)} for ₹${fmt(cap(), 0)} · max loss ₹${fmt(Math.floor(cap() / h.entry) * Math.abs(h.entry - h.stop), 0)}</div>` : ""}
   </div>`;
 }
 
@@ -141,7 +143,7 @@ async function openDetail(sym) {
       <div><span>Entry</span><b>${fmt(h.entry)}</b></div>
       <div><span>Stop-loss</span><b>${fmt(h.stop)}</b></div>
       <div><span>Target</span><b>${fmt(h.target)}</b></div>
-      <div><span>Risk:Reward</span><b>${h.rr ?? "–"}</b></div>
+      <div><span>Risk:Reward (gross / after costs)</span><b>${h.rr ?? "–"} / ${h.net_rr ?? "–"}</b></div>
       <div><span>Score</span><b>${h.score}/100</b></div>
       <div><span>Tests</span><b>${h.tests}</b></div>
       <div><span>Leg strength</span><b>${h.leg_strength}× ATR</b></div>
