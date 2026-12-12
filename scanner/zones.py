@@ -2,8 +2,9 @@
 
 A zone is a *base* (max 2 small-bodied candles right where the rally / drop starts; any earlier
 small candles are ignored; with no small candle, the last opposite-colour candle) followed by a
-*leg-out*: either one explosive candle (body >= 60% of range, range >= k*ATR) or a run of
-2+ consecutive same-colour candles each with body >= 60% of range. The leg-out must also
+*leg-out*: a run of 1-5 consecutive same-colour candles each with body >= 60% of range that shows clear
+displacement: at least one explosive candle (range >= 1.2 ATR) or a move >= 1.5 ATR from the first open to the
+last close. Tier A = 1-2 true small base candles; tier B = V-turn (last opposite-colour candle as the base). The leg-out must also
 break structure: close beyond the previous swing high (demand) / swing low (supply).
 Only then is the zone marked.
 
@@ -38,6 +39,7 @@ class ZoneParams:
     max_leg: int = 5                # a run of strong candles may take up to this many candles to break structure
     swing_lookback: int = 100       # how far back to look for the previous swing high / low
     swing_strength: int = 2         # swing high = highest of 2 candles each side (confirmed before the base)
+    min_displacement_atr: float = 1.5   # a leg-out without an explosive candle must move >= 1.5 ATR (open to close)
     volume_lookback: int = 20
     atr_period: int = 14
 
@@ -58,6 +60,8 @@ class Zone:
     broken: bool = False
     leg_count: int = 1       # candles in the leg-out
     bos_level: float | None = None   # previous swing high / low the leg-out broke
+    tier: str = "A"          # A = 1-2 true small base candles; B = V-turn (last opposite candle used as base)
+    displacement: float = 0.0        # leg-out move, open of first to close of last candle, in ATR
     score: float = 0.0
     extra: dict = field(default_factory=dict)
 
@@ -111,10 +115,11 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
         while j >= 0 and is_base[j] and (k - j) <= p.max_base:
             j -= 1
         nb = k - 1 - j
+        tier = "A"                              # A: compressed base of 1-2 true small candles
         if nb < 1:                              # no small candle where the rally starts: the last opposite-colour
             if k < 1 or not (red[k - 1] if bull else green[k - 1]):   # candle (red before a rally) is the base
                 continue
-            nb, j = 1, k - 2
+            nb, j, tier = 1, k - 2, "B"         # B: V-turn, lower quality
         b0, b1 = j + 1, k                       # base = max 2 small candles (or the last red) where the rally starts;
         jj = j                                  # earlier small candles are ignored
         while jj > 0 and is_base[jj]:
@@ -134,8 +139,9 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
         if not bos:
             continue
         legn = end - k + 1
-        if legn == 1 and not is_leg[k]:         # a single candle must be explosive; otherwise need a run of 2+
-            continue
+        disp = abs(c[end] - o[k]) / a[k] if a[k] > 0 else 0.0
+        if not is_leg[k:end + 1].any() and disp < p.min_displacement_atr:
+            continue                            # no clear displacement: needs one explosive candle or >= 1.5 ATR move
         if bull:
             if c[end] <= h[b0:b1].max():
                 continue
@@ -156,7 +162,7 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
             continue                            # breakout without volume: not institutional
         move = (h[k:end + 1].max() - l[k:end + 1].min())
         z = Zone(kind, pattern, float(prox), float(dist), df.index[end], end, nb, float(move / a[k]), lv,
-                 leg_count=legn, bos_level=float(level))
+                 leg_count=legn, bos_level=float(level), tier=tier, displacement=round(float(disp), 2))
         _walk_forward(z, h, l, c)
         if not z.broken and z.tests <= p.max_tests:   # filter before dedupe so a worn-out
             zones.append(z)                             # zone can't hide a valid older one

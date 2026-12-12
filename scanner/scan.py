@@ -37,7 +37,69 @@ SETTINGS = {
     "min_net_rr": 1.8,           # reward:risk after round-trip costs and slippage
     "cost_capital": 10000,       # trade size used to estimate costs (Rs)
     "slippage_pct": 0.05,        # per side
+    "confirm_vol_mult": 1.1,     # confirming candle volume >= 1.1 x its 20-candle average (0 = off)
+    "allow_tier_b": False,       # V-turn zones (no true small base candle) are not traded
+    "regime_mode": "hard",       # NIFTY + BANKNIFTY alignment: "hard" (aligned only), "size" (1 / 0.5 / 0), "off"
 }
+INDICES = ("YF:^NSEI", "YF:^NSEBANK")
+_regime_cache: dict = {}
+
+
+def _index_state(df: pd.DataFrame, intraday: bool) -> str:
+    """'up' / 'down' / 'neutral' for one index. Intraday (15m): close vs EMA20, EMA slope over 5 candles and close
+    vs the session's average price (VWAP stand-in: index data has no volume). Daily: close vs EMA20 and its slope."""
+    if df is None or len(df) < 26:
+        return "unknown"
+    e = df["close"].ewm(span=20, adjust=False).mean()
+    last, slope = float(df["close"].iloc[-1]), float(e.iloc[-1] - e.iloc[-6])
+    up, down = last > e.iloc[-1] and slope > 0, last < e.iloc[-1] and slope < 0
+    if intraday:
+        day = df[df.index.date == df.index[-1].date()]
+        avg = float(((day["high"] + day["low"] + day["close"]) / 3).mean())
+        up, down = up and last > avg, down and last < avg
+    return "up" if up else "down" if down else "neutral"
+
+
+def index_regime(data, category: str) -> str:
+    """'up' when NIFTY and BANKNIFTY are both up, 'down' when both down, 'mixed' otherwise, 'unknown' if missing."""
+    now = data.now()
+    key = (id(data), now, category)
+    if key in _regime_cache:
+        return _regime_cache[key]
+    tf = CATEGORIES[category]["tf"]
+    intraday = category == "intraday"
+    states = []
+    for sym in INDICES:
+        try:
+            raw = data.candles(sym, tf if intraday else "D")
+            df = completed(raw, tf, now) if intraday else raw
+            states.append(_index_state(df, intraday))
+        except Exception:                      # noqa: BLE001 - missing index data -> unknown
+            states.append("unknown")
+    res = "unknown" if "unknown" in states else states[0] if states[0] == states[1] and states[0] != "neutral" else "mixed"
+    if len(_regime_cache) > 5000:
+        _regime_cache.clear()
+    _regime_cache[key] = res
+    return res
+
+
+def regime_size(regime: str, kind: str, mode: str) -> float:
+    """Position-size multiplier for a setup given the index regime: 1 aligned, 0.5 mixed (size mode only), else 0."""
+    if mode == "off":
+        return 1.0
+    if regime == ("up" if kind == "demand" else "down"):
+        return 1.0
+    return 0.5 if mode == "size" and regime == "mixed" else 0.0
+
+
+def confirm_volume_ok(df: pd.DataFrame, mult: float, lookback: int = 20) -> bool:
+    """Last closed candle volume >= mult x average of the previous `lookback` candles."""
+    if not mult:
+        return True
+    if len(df) < lookback + 1:
+        return False
+    avg = float(df["volume"].iloc[-lookback - 1:-1].mean())
+    return avg > 0 and float(df["volume"].iloc[-1]) >= mult * avg
 ACTIONS_TRADE = ("BUY", "SELL")
 
 
@@ -156,6 +218,8 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
     for z in zones:
         z.score = score_zone(z, htf_trend, vwap_relation(z, price, vw), prior_tests(z, len(df)))
     day = _day_stats(daily_raw)
+    regime = index_regime(data, category) if st_["regime_mode"] != "off" else "off"
+    vol_ok = confirm_volume_ok(df, st_["confirm_vol_mult"])
 
     best: dict[str, dict] = {}
     for z in zones:
@@ -170,6 +234,8 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
         aligned = (z.kind == "demand" and htf_trend == "up") or (z.kind == "supply" and htf_trend == "down")
         if st_["require_htf_trend"] and not aligned:
             continue                            # hard filter: no counter-trend (or neutral-trend) setups
+        if z.tier == "B" and not st_["allow_tier_b"]:
+            continue                            # V-turn zone: lower quality, not traded
         vrel = vwap_relation(z, price, vw)
         if cfg.get("require_vwap") and vrel == "against":
             continue                            # BTST: must hold above VWAP
@@ -216,15 +282,24 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
             target = entry + max_move if z.kind == "demand" else entry - max_move
         rr = round(abs(target - entry) / risk, 2) if target and risk > 0 else None
         nrr = net_rr(entry, stop, target, sgn, category, st_)
+        size = regime_size(regime, z.kind, st_["regime_mode"])
         if nrr is None or nrr < st_["min_net_rr"]:
             action = "SKIP_FEE_DRAG" if rr and rr >= st_["min_net_rr"] else "NO_TRADE"
-        elif trigger:
+        elif size == 0:
+            action = "SKIP_REGIME"             # NIFTY / BANKNIFTY not aligned with this trade
+        elif trigger and vol_ok:
             action = "BUY" if z.kind == "demand" else "SELL"       # confirmed reversal from the zone
         elif st == "approaching":
             action = "WATCH"                   # not at the zone yet
         else:
             action = "SETUP_READY"             # at the zone, waiting for a confirming close
-        if trigger:
+        if trigger and not vol_ok:
+            badges.append("Confirming candle volume low")
+        if z.tier == "B":
+            badges.append("Tier B (V-turn)")
+        if regime not in ("off",):
+            badges.append({"up": "Indices up", "down": "Indices down", "mixed": "Indices mixed"}.get(regime, "Index data n/a"))
+        if trigger and vol_ok:
             badges.append("Confirmed: " + ("close back above zone" if trigger == "reclaim" and sgn == 1 else
                                           "close back below zone" if trigger == "reclaim" else "wick + breakout"))
 
@@ -238,7 +313,8 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
             "leg_count": z.leg_count, "bos_level": round(z.bos_level, 2) if z.bos_level is not None else None,
             "score": z.score, "trend": htf_trend, "formed_at": z.formed_at.isoformat(),
             "entry": round(entry, 2), "stop": round(stop, 2),
-            "target": round(target, 2) if target else None, "rr": rr, "net_rr": nrr, "trigger": trigger,
+            "target": round(target, 2) if target else None, "rr": rr, "net_rr": nrr,
+            "trigger": trigger if vol_ok else None, "tier": z.tier, "regime": regime, "size_mult": size,
             "badges": badges,
             "vwap": round(vw, 2) if vw else None, "vwap_rel": vrel,
             "leg_volume": round(z.leg_volume, 2) if z.leg_volume is not None else None,
@@ -263,7 +339,7 @@ def _zone_row(z: Zone, price: float, a: float, n: int, approach_atr: float) -> d
     return {"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
             "status": st, "distance_pct": round((price - z.proximal) / price * 100, 2),
             "tests": z.tests, "prior_tests": prior_tests(z, n), "score": z.score, "base_count": z.base_count,
-            "leg_strength": round(z.leg_strength, 2), "formed_at": z.formed_at.isoformat()}
+            "leg_strength": round(z.leg_strength, 2), "tier": z.tier, "formed_at": z.formed_at.isoformat()}
 
 
 def zone_map(data, symbol: str, category: str, params: ZoneParams | None = None) -> dict | None:

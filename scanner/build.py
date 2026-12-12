@@ -124,9 +124,9 @@ def _build_momentum(scanner: Scanner, data_dir: Path, demo: bool) -> dict:
     import os
 
     from .data import YahooData
-    from .momentum import NIFTY, build
+    from .momentum import BANKNIFTY, NIFTY, build
     try:
-        ctx = scanner.data if demo else YahooData([NIFTY])
+        ctx = scanner.data if demo else YahooData([NIFTY, BANKNIFTY])
         return build(scanner.data, ctx, scanner.universe, scanner.data.now(), data_dir,
                      None if demo else os.environ.get("PAGES_URL"))
     except Exception as e:  # noqa: BLE001 - never break the rest of the site

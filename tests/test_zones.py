@@ -191,8 +191,11 @@ def test_demo_scan_end_to_end():
                 side = "BUY" if h["kind"] == "demand" else "SELL"
                 assert h["trend"] == ("up" if h["kind"] == "demand" else "down")      # HTF trend is a hard filter
                 ok = h["net_rr"] is not None and h["net_rr"] >= 1.8
+                assert h["tier"] == "A"                                              # tier B not traded by default
                 if not ok:
                     assert h["action"] in ("NO_TRADE", "SKIP_FEE_DRAG")
+                elif h["size_mult"] == 0:
+                    assert h["action"] == "SKIP_REGIME" and h["regime"] != ("up" if h["kind"] == "demand" else "down")
                 elif h["trigger"]:
                     assert h["action"] == side and h["status"] != "approaching"
                 else:
@@ -336,3 +339,45 @@ def test_net_rr_accounts_for_costs():
     assert round_trip_cost(100, 102, 1, "weekly") > 60          # Rs20 x 2 brokerage + 0.1% STT x 2 + slippage
     assert net_rr(100, 99, 102, 1, "intraday") > net           # intraday charges are much lower
     assert net_rr(100, 95, 112, 1, "weekly") >= 1.8            # wide swing plan survives the costs
+
+
+def test_zone_tiers_true_base_A_v_turn_B():
+    assert _dbr_leg(_run(4))[0].tier == "A"                 # 1 small base candle
+    rows = noise(30) + [(100, 100.2, 98.0, 98.2), (98.2, 98.4, 96.9, 97.0)] + _run(4, start=97.0, step=1.0) + noise(6, 103)
+    z = [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
+    assert z[0].tier == "B"                                  # V-turn: last red candle as base
+
+
+def test_leg_out_needs_displacement():
+    # small swing high just above the base, broken by 2 strong but tiny candles: no explosive candle, < 1.5 ATR move
+    rows = noise(30, 97.6)                                   # swing highs at 98.1
+    rows += [(97.6, 97.7, 96.9, 97.0)]                       # leg-in: small drop
+    rows += [(97.0, 97.3, 96.8, 97.1)]                       # base
+    rows += [(97.1, 97.65, 97.05, 97.6, 3000), (97.6, 98.25, 97.55, 98.2)]   # strong bodies, +1.1 total, closes > 98.1
+    rows += noise(6, 99)
+    assert [z for z in detect_zones(bars(rows)) if z.kind == "demand"] == []
+
+
+def test_regime_size_modes():
+    from scanner.scan import regime_size
+    assert regime_size("up", "demand", "hard") == 1 and regime_size("mixed", "demand", "hard") == 0
+    assert regime_size("down", "supply", "hard") == 1 and regime_size("up", "supply", "hard") == 0
+    assert regime_size("mixed", "demand", "size") == 0.5 and regime_size("down", "demand", "size") == 0
+    assert regime_size("unknown", "demand", "size") == 0 and regime_size("down", "demand", "off") == 1
+
+
+def test_index_state_intraday_and_daily():
+    from scanner.scan import _index_state
+    up = bars([(100 + i * 0.2, 100.4 + i * 0.2, 99.9 + i * 0.2, 100.3 + i * 0.2) for i in range(40)])
+    down = bars([(100 - i * 0.2, 100.1 - i * 0.2, 99.6 - i * 0.2, 99.7 - i * 0.2) for i in range(40)])
+    assert _index_state(up, False) == "up" and _index_state(down, False) == "down"
+    assert _index_state(up, True) == "up" and _index_state(down, True) == "down"
+    assert _index_state(up.iloc[:10], True) == "unknown"
+
+
+def test_confirmation_volume_check():
+    from scanner.scan import confirm_volume_ok
+    rows = noise(25)
+    assert not confirm_volume_ok(bars(rows + [(100, 100.5, 99.5, 100.3, 1000)]), 1.1)   # average volume
+    assert confirm_volume_ok(bars(rows + [(100, 100.5, 99.5, 100.3, 1200)]), 1.1)       # 1.2x average
+    assert confirm_volume_ok(bars(rows + [(100, 100.5, 99.5, 100.3, 1000)]), 0)         # check off

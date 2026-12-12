@@ -22,6 +22,9 @@
       OPEN: `<b>OPEN</b> · now ₹${fmt(r.last)} <b class="${r.ret_pct >= 0 ? "up" : "down"}">${sign(r.ret_pct)}</b>`,
       STOPPED: `<b class="down">STOPPED</b> at ₹${fmt(r.exit)} (${esc(r.exit_time)}) <b class="down">${sign(r.ret_pct)}</b>`,
       CLOSED: `<b>CLOSED 15:15</b> at ₹${fmt(r.exit)} <b class="${r.ret_pct >= 0 ? "up" : "down"}">${sign(r.ret_pct)}</b>`,
+      BREAKEVEN: `<b>STOP AT ENTRY</b> at ₹${fmt(r.exit)} (${esc(r.exit_time)}) <b>${sign(r.ret_pct)}</b>`,
+      TRAILED: `<b class="up">TRAILING STOP</b> at ₹${fmt(r.exit)} (${esc(r.exit_time)}) <b class="${r.ret_pct >= 0 ? "up" : "down"}">${sign(r.ret_pct)}</b>`,
+      VWAP_EXIT: `<b>CLOSED BELOW VWAP</b> at ₹${fmt(r.exit)} (${esc(r.exit_time)}) <b class="${r.ret_pct >= 0 ? "up" : "down"}">${sign(r.ret_pct)}</b>`,
     }[r.outcome] || "";
     return `<div class="card sig buy">
       <div class="row"><span class="tk">${esc(r.ticker)}</span><span class="dec buy">BUY</span></div>
@@ -33,7 +36,7 @@
   }
 
   function record(trades, title) {
-    const done = trades.filter((t) => t.outcome === "STOPPED" || t.outcome === "CLOSED");
+    const done = trades.filter((t) => ["STOPPED", "CLOSED", "BREAKEVEN", "TRAILED", "VWAP_EXIT"].includes(t.outcome));
     if (!done.length) return `<p class="muted small">${title}: no finished trades logged yet.</p>`;
     const wins = done.filter((t) => t.ret_pct > 0).length;
     const net = done.reduce((a, t) => a + (t.net_10k || 0), 0);

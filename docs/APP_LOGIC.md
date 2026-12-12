@@ -37,10 +37,13 @@ Demand is described below. **Supply is the exact mirror** (red candles, previous
 **Step 1. Base** **[PR #10]**
 * Base = the **last 1–2 small candles right where the green run starts**. Any earlier small candles are ignored.
 * If there is **no small candle** there (a V‑turn), the **last red candle** before the green run is the base.
+* **Tier A** = 1–2 true small base candles. **Tier B** = V‑turn. Tier B zones are shown (tagged "B") but **not traded**
+  unless `allow_tier_b` is switched on.
 * *(master today: 1–3 base candles, and a zone is rejected if the quiet area is longer than that.)*
 
 **Step 2. Leg‑out** **[PR #10]**
-* Either **one explosive green candle**, or a **run of 2–5 consecutive green candles, each strong** (body ≥ 60%).
+* A run of **1–5 consecutive green candles, each strong** (body ≥ 60%), with **clear displacement**: at least one
+  **explosive** candle (range ≥ 1.2 ATR) **or** a move of **≥ 1.5 ATR** from the first candle's open to the last close.
 * Must close above the base's high.
 * *(master today: one explosive candle only.)*
 
@@ -87,6 +90,16 @@ Demand (supply is the mirror):
 * the **last closed candle** confirms, either:
   * **close back above the proximal line** (that candle or the one before was at/below it), or
   * **close above the high of the prior 2 candles**, after a touch candle whose **lower wick ≥ 35%** of its range.
+* The confirming candle's **volume ≥ 1.1 ×** its 20‑candle average. Otherwise it stays SETUP READY
+  ("Confirming candle volume low").
+
+**Index regime gate (NIFTY + BANKNIFTY)** **[PR #10]**
+* **Intraday:** each index's 15‑min close above its EMA20, EMA20 rising over 5 candles, and close above the session's
+  average price (VWAP stand‑in: Yahoo index data has no volume). Mirror for "down".
+* **BTST / Weekly:** each index's daily close above EMA20 and EMA20 rising (mirror for "down").
+* Both up → "up"; both down → "down"; otherwise "mixed"; missing data → "unknown".
+* Mode `hard` (default): longs only when "up", shorts only when "down", else **SKIP · INDICES**.
+  Mode `size`: full size when aligned, half size when mixed, no trade when opposing or unknown. Mode `off`.
 
 **Plan**
 * **Entry:** current price after the confirming close (approaching zones: the proximal line, plan only).
@@ -101,6 +114,7 @@ Demand (supply is the mirror):
 * **SETUP READY**: price is at the zone, net R:R ≥ 1.8, waiting for the confirming close.
 * **WATCH**: price is approaching the zone.
 * **SKIP · FEES** (`SKIP_FEE_DRAG`): gross R:R ≥ 1.8 but costs push net R:R below 1.8.
+* **SKIP · INDICES** (`SKIP_REGIME`): NIFTY + BANKNIFTY not aligned with the trade.
 * **NO TRADE**: R:R too low even before costs.
 * Card shows quantity and maximum loss for your capital per trade (default ₹10,000) on BUY / SELL only.
 

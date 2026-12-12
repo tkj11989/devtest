@@ -5,10 +5,10 @@ const SECTIONS = [          // zone trades grouped by what to do now
   ["now", "Confirmed · candle closed back out of the zone", "green"],
   ["ready", "At the zone · wait for a confirming close", "amber"],
   ["watch", "Approaching a zone", "blue"],
-  ["skip", "Skipped · reward too small after costs", "muted"],
+  ["skip", "Skipped · indices against the trade, or reward too small after costs", "muted"],
 ];
 const GROUP = (h) => ({ BUY: "now", SELL: "now", SETUP_READY: "ready", WATCH: "watch" }[h.action] || "skip");
-const ACTION_LABEL = { BUY: "BUY", SELL: "SELL", SETUP_READY: "SETUP READY", WATCH: "WATCH", SKIP_FEE_DRAG: "SKIP · FEES", NO_TRADE: "NO TRADE" };
+const ACTION_LABEL = { BUY: "BUY", SELL: "SELL", SETUP_READY: "SETUP READY", WATCH: "WATCH", SKIP_FEE_DRAG: "SKIP · FEES", SKIP_REGIME: "SKIP · INDICES", NO_TRADE: "NO TRADE" };
 const cap = () => Math.max(1000, +localStorage.focusCap || 10000);
 const STATUS_LABEL = { in_zone: "IN", bouncing: "REACTING FROM", approaching: "APPROACHING" };
 const fmt = (n, d = 2) => (n == null ? "–" : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -125,7 +125,8 @@ function card(h) {
     ${h.badges.length ? `<div class="badges">${h.badges.map((b) => `<span class="badge">${esc(b)}</span>`).join("")}</div>` : ""}
     <div class="plan"><div>Entry<b>${fmt(h.entry)}</b></div><div>Stop<b>${fmt(h.stop)}</b></div>
       <div>Target<b>${fmt(h.target)}</b></div><div>Net R:R<b>${h.net_rr ?? "–"}</b></div></div>
-    ${GROUP(h) === "now" && h.entry ? `<div class="muted small">Qty ${Math.floor(cap() / h.entry)} for ₹${fmt(cap(), 0)} · max loss ₹${fmt(Math.floor(cap() / h.entry) * Math.abs(h.entry - h.stop), 0)}</div>` : ""}
+    ${GROUP(h) === "now" && h.entry ? (() => { const m = h.size_mult ?? 1, q = Math.floor(cap() * m / h.entry);
+      return `<div class="muted small">Qty ${q} for ₹${fmt(cap() * m, 0)}${m < 1 ? " (half size: indices mixed)" : ""} · max loss ₹${fmt(q * Math.abs(h.entry - h.stop), 0)}</div>`; })() : ""}
   </div>`;
 }
 
