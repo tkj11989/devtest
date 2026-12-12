@@ -140,9 +140,20 @@ Trend = close above EMA **and** EMA rising over the last 5 candles → up (mirro
 Shown on the Intraday tab (below the zone trades in PR #10). Not zone based.
 1. **Market:** NIFTY's first hour (09:15–10:15) must close more than **+0.15%** above yesterday's close. Otherwise no
    trades that day.
-2. **Stock:** first hour up more than **+1.34%**, closing in the **top 10%** of its first‑hour range.
-3. **Trade:** buy at the **10:15 candle's open**, stop = **first‑hour low**, no target, exit at **15:15**. Long only.
-4. The trade is tracked through the day (OPEN / STOP / CLOSED) and kept in a track record after costs.
+2. **Index regime** **[PR #10]**: at 10:15, NIFTY and BANKNIFTY both in an intraday uptrend (15‑min close above EMA20,
+   EMA20 rising, close above the session average price). Setting `regime_gate`.
+3. **Stock:** first hour up more than **+1.34%**, closing in the **top 10%** of its first‑hour range.
+4. **First‑hour volume** **[PR #10]**: at least **1.3 ×** the stock's average first‑hour volume of the last 20 sessions.
+   Setting `first_hour_rvol_min` (0 = off). (A NIFTY volume check is not possible: Yahoo index volume is always 0.)
+5. **Trade:** buy at the **10:15 candle's open**, stop = **first‑hour low**, no target. Long only.
+6. **Exit** (setting `exit`, default `eod`):
+   * `eod`: exit at **15:15**;
+   * `be`: move the stop to the entry once price reaches **+1R** (R = entry − first‑hour low);
+   * `be_trail`: also trail the stop to the previous 15‑min candle's low after **+1.5R**;
+   * `be_trail_vwap`: also exit when a 15‑min candle ending after **13:00** closes below VWAP;
+   * `vwap13`: only the VWAP exit after 13:00.
+7. Each trade is tracked through the day (OPEN, STOPPED, STOP AT ENTRY, TRAILING STOP, CLOSED BELOW VWAP, CLOSED) and
+   kept in a track record after costs.
 
 ## 7. BTST tab: "Validated BTST" engine (`scanner/btst/`)
 
@@ -190,7 +201,13 @@ first 32–36% of the time**; breakeven needs about 60% (₹20 brokerage) or 44%
 | Weekly, 1% / 2% + filter | 362 trades, 38%, **−₹25,168** | 2,706 trades, 34%, **−₹213,564** |
 | Intraday, app stop/target (60 days) | 570 trades, **−₹9,064** | 3,932 trades, **−₹80,175** |
 | Weekly, app stop/target | 326 trades, **−₹388** | 2,299 trades, **−₹175,347** |
-| First‑hour momentum rule (research, ~3 yrs) | 362 trades, 45% win, **+₹10 per trade**, positive every year | — |
+| First‑hour momentum rule (research, ~3 yrs, top 20 **re‑picked monthly** by volatility) | 362 trades, 45% win, **+₹10 per trade**, positive every year | — |
+| Momentum, ~3 yrs hourly, **fixed** list, exit 15:15 | 431 trades, **−₹0.2 per trade** | 3,034 trades, **−₹0.2 per trade** |
+| Momentum, same, stop to entry at +1R | **+₹0.5 per trade** | **−₹0.1 per trade** |
+| Momentum, same, VWAP exit after 13:00 | **−₹6.6 per trade** | **−₹4.9 per trade** |
+| Zones with tiers, displacement, confirmation volume + index gate (Intraday, 60 days) | 10 trades, **+₹344** | 50 trades, **−₹658** |
+| Same, Weekly (~2 yrs) | 0 trades | 13 trades, **−₹710** |
+| Same without the index gate, Weekly | 5 trades, **+₹1,919** | 48 trades, **−₹1,961** (+₹29 per trade before costs) |
 
 **Conclusion so far:** the zone rules mark the zones shown in your reference charts, but across history price coming
 back into those zones does not move in the expected direction more often than random entries, so costs make them lose.
