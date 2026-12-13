@@ -217,6 +217,10 @@ first 32–36% of the time**; breakeven needs about 60% (₹20 brokerage) or 44%
 | Zones with tiers, displacement, confirmation volume + index gate (Intraday, 60 days) | 10 trades, **+₹344** | 50 trades, **−₹658** |
 | Same, Weekly (~2 yrs) | 0 trades | 13 trades, **−₹710** |
 | Same without the index gate, Weekly | 5 trades, **+₹1,919** | 48 trades, **−₹1,961** (+₹29 per trade before costs) |
+| Weekly, daily zone **inside a weekly zone** (default app rules) | 0 trades | 0 trades (with or without the index gate) |
+| Weekly, daily zone **overlapping** a weekly zone, no index gate | 1 trade, −₹383 | 2 trades, −₹823 |
+| Weekly, inside a weekly zone, no index gate, **no HTF trend filter** | 4 trades, **+₹5,083** | 24 trades, 42% win, **+₹5,748** (+₹240 per trade) |
+| Weekly, no weekly-zone rule, no index gate, no HTF trend filter (for comparison) | 31 trades, +₹7,737 | 264 trades, **−₹8,564** (−₹32 per trade) |
 
 **Conclusion so far:** the zone rules mark the zones shown in your reference charts, but across history price coming
 back into those zones does not move in the expected direction more often than random entries, so costs make them lose.
