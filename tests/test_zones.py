@@ -189,7 +189,8 @@ def test_demo_scan_end_to_end():
                 assert h["base_count"] <= 2 and h["prior_tests"] <= 1
                 assert h["freshness"] == ("fresh" if h["prior_tests"] == 0 else "single")
                 side = "BUY" if h["kind"] == "demand" else "SELL"
-                assert h["trend"] == ("up" if h["kind"] == "demand" else "down")      # HTF trend is a hard filter
+                if cat != "weekly":                                                  # weekly: the weekly zone sets direction
+                    assert h["trend"] == ("up" if h["kind"] == "demand" else "down")  # HTF trend is a hard filter
                 ok = h["net_rr"] is not None and h["net_rr"] >= 1.8
                 assert h["tier"] == "A"                                              # tier B not traded by default
                 if not ok:
@@ -404,3 +405,9 @@ def test_weekly_zones_skip_unfinished_week():
     zs = weekly_zones(daily, data.now())
     assert all(z.formed_at.date() <= daily.index[-1].date() for z in zs)
     assert weekly_zones(daily.iloc[-60:], data.now()) == []          # fewer than 30 weekly candles
+
+
+def test_weekly_tab_has_no_trend_filter_by_default():
+    from scanner.scan import CATEGORIES
+    assert CATEGORIES["weekly"]["settings"]["require_htf_trend"] is False
+    assert "settings" not in CATEGORIES["intraday"] and "settings" not in CATEGORIES["btst"]

@@ -131,7 +131,7 @@ inside the zone in the last 3 candles), Day vol ≥ 1.5×, Strong close (BTST).
 |---|---|---|---|---|---|---|
 | **Intraday** | 15‑min | daily EMA20 | demand + supply | 1.0 ATR | 1 × daily ATR | today's VWAP |
 | **BTST** | 60‑min | daily EMA20 | demand only | 0.6 ATR | 1.5 × daily ATR | close in top 40% of the day's range **and** not below today's VWAP; check after 2:45 PM |
-| **Weekly** | weekly → daily | weekly EMA10 | demand + supply | 1.0 ATR | 4 × daily ATR | 20‑day VWAP; daily zone must sit inside a weekly zone |
+| **Weekly** | weekly → daily | none (the weekly zone sets the direction) | demand + supply | 1.0 ATR | 4 × daily ATR | 20‑day VWAP; daily zone must sit inside a weekly zone |
 
 Trend = close above EMA **and** EMA rising over the last 5 candles → up (mirror → down), else neutral.
 
@@ -143,6 +143,9 @@ Trend = close above EMA **and** EMA rising over the last 5 candles → up (mirro
    (`parent_zone_mode`: `inside` default, `overlap` = any overlap, `off` = old behaviour).
 4. Entry, stop, confirmation and R:R come from the daily zone. Badge "Inside weekly demand A–B"; field `weekly_zone`.
    Targets may still be any opposite daily zone.
+5. The weekly‑trend hard filter is **off** on this tab (tab setting `require_htf_trend: False`): price comes back
+   into a weekly demand zone during a pullback, when the weekly trend is rarely "up", so with the filter on the tab
+   found 0 trades. Intraday and BTST keep their trend filter. The NIFTY + BANKNIFTY gate is still on.
 
 ## 6. Intraday tab: first‑hour momentum rule (`scanner/momentum.py`)
 
@@ -220,6 +223,8 @@ first 32–36% of the time**; breakeven needs about 60% (₹20 brokerage) or 44%
 | Weekly, daily zone **inside a weekly zone** (default app rules) | 0 trades | 0 trades (with or without the index gate) |
 | Weekly, daily zone **overlapping** a weekly zone, no index gate | 1 trade, −₹383 | 2 trades, −₹823 |
 | Weekly, inside a weekly zone, no index gate, **no HTF trend filter** | 4 trades, **+₹5,083** | 24 trades, 42% win, **+₹5,748** (+₹240 per trade) |
+| **Weekly app default now** (inside weekly zone, no HTF trend filter, index gate on) | 0 trades | 3 trades, **+₹208** |
+| Same, index gate as half size instead of skip | 0 trades | 11 trades, 27% win, **+₹1,073** |
 | Weekly, no weekly-zone rule, no index gate, no HTF trend filter (for comparison) | 31 trades, +₹7,737 | 264 trades, **−₹8,564** (−₹32 per trade) |
 
 **Conclusion so far:** the zone rules mark the zones shown in your reference charts, but across history price coming

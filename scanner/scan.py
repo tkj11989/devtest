@@ -20,7 +20,9 @@ CATEGORIES = {
              "hint": "60-min demand zones, strong close above VWAP. Check after 2:45 PM"},
     "weekly": {"label": "Weekly", "tf": "D", "htf": "W", "sides": ("demand", "supply"),
                "approach_atr": 1.0, "vwap": "rolling", "target_cap": 4.0, "parent": "W",
-               "hint": "Daily zones inside weekly zones, weekly trend, 20-day VWAP (swing 1-2 weeks)"},
+               # the weekly zone sets the direction, so the weekly-trend filter is off here (backtest: 0 trades with it)
+               "settings": {"require_htf_trend": False},
+               "hint": "Daily zones inside weekly zones, 20-day VWAP (swing 1-2 weeks)"},
 }
 STATUS_ORDER = {"in_zone": 0, "bouncing": 1, "approaching": 2}
 MAX_PRIOR_TESTS = 1      # trade only fresh zones (0) or zones tested once before (1)
@@ -220,7 +222,7 @@ def parent_zone(z: Zone, parents: list[Zone], mode: str) -> Zone | None:
 def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, settings: dict | None = None):
     """Returns (hits, context) where context has candles+zones for charting."""
     cfg = CATEGORIES[category]
-    st_ = {**SETTINGS, **(settings or {})}
+    st_ = {**SETTINGS, **cfg.get("settings", {}), **(settings or {})}   # tab overrides, then caller
     tf, now = cfg["tf"], data.now()
     raw = data.candles(symbol, tf)
     daily_raw = raw if tf == "D" else data.candles(symbol, "D")

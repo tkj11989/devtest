@@ -38,7 +38,7 @@ Stocks are highlighted by category:
 |---|---|---|---|
 | **Intraday** | 15 min (about 1 month) | daily EMA20 | both sides; today's VWAP; target capped at 1× daily ATR |
 | **BTST** | 60 min (about 3 months) | daily EMA20 | demand only, close in top 40% of day's range **and not below today's VWAP**; target capped at 1.5× daily ATR. Check after 2:45 PM |
-| **Weekly** | weekly first, then daily inside it (about 5 years) | weekly EMA10 | both sides; **only daily zones that sit inside a weekly zone of the same kind**; 20-day VWAP; target capped at 4× daily ATR (swing of 1–2 weeks) |
+| **Weekly** | weekly first, then daily inside it (about 5 years) | none (the weekly zone sets the direction) | both sides; **only daily zones that sit inside a weekly zone of the same kind**; 20-day VWAP; target capped at 4× daily ATR (swing of 1–2 weeks) |
 
 **Weekly tab, top-down:** the app first finds demand / supply zones on completed **weekly** candles (same rules as
 below) and marks those levels (dashed bands on the chart). Then it finds **daily** zones and keeps only those that lie
