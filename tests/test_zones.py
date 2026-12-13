@@ -202,9 +202,12 @@ def test_demo_scan_end_to_end():
                 else:
                     assert h["action"] == ("WATCH" if h["status"] == "approaching" else "SETUP_READY")
                 assert "LIMIT" not in h["action"]
-                if cat == "weekly":                                                  # daily zone inside a weekly zone
-                    wz = h["weekly_zone"]
+                if cat in ("weekly", "intraday"):                                    # zone inside a weekly / daily zone
+                    wz = h["parent_zone"]
+                    assert wz["tf"] == ("W" if cat == "weekly" else "D")
                     assert wz["kind"] == h["kind"] and wz["bottom"] <= h["zone_bottom"] <= h["zone_top"] <= wz["top"]
+                if cat == "intraday":
+                    assert h["tf"] in (60, 30, 15) and len(hits) == 1                # best zone only
                 if cat == "btst":
                     assert h["kind"] == "demand" and "Strong close" in h["badges"]
                     assert h["vwap_rel"] != "against"
@@ -412,3 +415,34 @@ def test_weekly_tab_has_no_trend_filter_by_default():
     assert CATEGORIES["weekly"]["settings"]["require_htf_trend"] is False
     assert CATEGORIES["weekly"]["settings"]["regime_mode"] == "off"
     assert "settings" not in CATEGORIES["intraday"] and "settings" not in CATEGORIES["btst"]
+
+
+def test_intraday_multi_timeframe_best_zone():
+    from scanner.scan import CATEGORIES, analyse as an
+    assert CATEGORIES["intraday"]["child_tfs"] == (60, 30, 15) and CATEGORIES["intraday"]["parent"] == "D"
+    data = DemoData(days=300)
+    for sym in ("NSE:INFY", "NSE:TCS", "NSE:SBIN", "NSE:RELIANCE", "NSE:HDFCBANK", "NSE:ITC"):
+        hits, ctx = an(data, sym, "intraday")
+        assert len(hits) <= 1
+        if hits:
+            assert ctx["tf"] == hits[0]["tf"]                                  # chart is the chosen timeframe
+            assert "tf_confluence" in hits[0]
+        assert ctx is None or ctx["parent_tf"] == "D"
+        for t in (60, 30, 15):                                                  # each timeframe alone still works
+            h1, c1 = an(data, sym, "intraday", tf=t)
+            assert c1 is None or c1["tf"] == t
+
+
+def test_probability_key_prefers_tradable_then_quality():
+    from scanner.scan import probability_key
+    base = {"status": "in_zone", "score": 50, "tf_confluence": 0}
+    a = {**base, "action": "NO_TRADE", "score": 90}
+    b = {**base, "action": "SETUP_READY"}
+    c = {**base, "action": "WATCH", "status": "approaching", "tf_confluence": 1}
+    assert sorted([a, b, c], key=probability_key) == [c, b, a]      # confluence +10 beats readiness at equal score
+
+
+def test_demo_30_minute_candles():
+    data = DemoData(days=30)
+    m30 = data.candles("NSE:INFY", 30)
+    assert str(m30.index[0].time()) == "09:15:00" and (m30.index[1] - m30.index[0]).seconds == 1800

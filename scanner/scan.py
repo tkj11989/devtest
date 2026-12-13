@@ -14,7 +14,8 @@ log = logging.getLogger("scanner")
 CATEGORIES = {
     "intraday": {"label": "Intraday", "tf": 15, "htf": "D", "sides": ("demand", "supply"),
                  "approach_atr": 1.0, "vwap": "session", "target_cap": 1.0,
-                 "hint": "15-min zones, daily trend, today's VWAP"},
+                 "parent": "D", "child_tfs": (60, 30, 15), "best_only": True,
+                 "hint": "1h / 30m / 15m zones inside daily zones, best zone per stock, daily trend, today's VWAP"},
     "btst": {"label": "BTST", "tf": 60, "htf": "D", "sides": ("demand",), "approach_atr": 0.6,
              "min_close_pos": 0.6, "vwap": "session", "require_vwap": True, "target_cap": 1.5,
              "hint": "60-min demand zones, strong close above VWAP. Check after 2:45 PM"},
@@ -208,6 +209,16 @@ def weekly_zones(daily: pd.DataFrame, now, params: ZoneParams | None = None) -> 
     return detect_zones(wk, params) if len(wk) >= 30 else []
 
 
+def daily_zones(daily: pd.DataFrame, params: ZoneParams | None = None) -> list[Zone]:
+    """Demand / supply zones on completed daily candles (the parent levels for the Intraday tab)."""
+    return detect_zones(daily, params) if len(daily) >= 40 else []
+
+
+PARENT_NAME = {"W": "weekly", "D": "daily"}
+TF_NAME = {15: "15m", 30: "30m", 60: "1h", "D": "Daily", "W": "Weekly"}
+ACTION_RANK = {"BUY": 0, "SELL": 0, "SETUP_READY": 1, "WATCH": 2, "SKIP_REGIME": 3, "SKIP_FEE_DRAG": 4, "NO_TRADE": 5}
+
+
 def parent_zone(z: Zone, parents: list[Zone], mode: str) -> Zone | None:
     """The weekly zone of the same kind that contains (mode 'inside') or overlaps (mode 'overlap') daily zone z."""
     for pz in parents:
@@ -220,11 +231,49 @@ def parent_zone(z: Zone, parents: list[Zone], mode: str) -> Zone | None:
     return None
 
 
-def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, settings: dict | None = None):
-    """Returns (hits, context) where context has candles+zones for charting."""
+def _overlaps(z: Zone, lo: float, hi: float) -> bool:
+    return z.bottom <= hi and lo <= z.top
+
+
+def probability_key(h: dict):
+    """Lower sorts first: tradable setups, then zone quality (score + timeframe confluence), then nearest status."""
+    return (ACTION_RANK.get(h["action"], 9) > 2, -(h["score"] + 10 * h.get("tf_confluence", 0)),
+            ACTION_RANK.get(h["action"], 9), STATUS_ORDER[h["status"]])
+
+
+def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, settings: dict | None = None,
+            tf=None):
+    """Returns (hits, context) where context has candles+zones for charting.
+    Tabs with child_tfs (Intraday) run every child timeframe inside the parent zones and keep the best zone."""
     cfg = CATEGORIES[category]
     st_ = {**SETTINGS, **cfg.get("settings", {}), **(settings or {})}   # tab overrides, then caller
-    tf, now = cfg["tf"], data.now()
+    tfs = (tf,) if tf is not None else tuple(cfg.get("child_tfs") or (cfg["tf"],))
+    shared: dict = {}
+    runs = [(t, *_analyse_tf(data, symbol, category, cfg, st_, t, params, shared)) for t in tfs]
+    runs = [r for r in runs if r[2] is not None]
+    if not runs:
+        return [], None
+    if len(runs) == 1:
+        return runs[0][1], runs[0][2]
+    hits = []
+    for t, hs, _ in runs:                       # confluence: the same area is also a zone on another child timeframe
+        for h in hs:
+            also = [TF_NAME[t2] for t2, _, c2 in runs if t2 != t and any(
+                z.kind == h["kind"] and _overlaps(z, h["zone_bottom"], h["zone_top"]) for z in c2["all_zones"])]
+            h["tf_confluence"] = len(also)
+            if also:
+                h["badges"].append("Also a zone on " + " + ".join(also))
+            hits.append(h)
+    hits.sort(key=probability_key)
+    if cfg.get("best_only"):
+        hits = hits[:1]                         # only the highest-probability zone per stock
+    pick = hits[0]["tf"] if hits else tfs[-1]
+    ctx = next(c for t, _, c in runs if t == pick)
+    return hits, ctx
+
+
+def _analyse_tf(data, symbol: str, category: str, cfg: dict, st_: dict, tf, params, shared: dict):
+    now = data.now()
     raw = data.candles(symbol, tf)
     daily_raw = raw if tf == "D" else data.candles(symbol, "D")
     df = completed(raw, tf, now)
@@ -243,9 +292,12 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
     parents: list[Zone] = []
     pmode = st_["parent_zone_mode"] if cfg.get("parent") else "off"
     parent_of: dict[int, Zone] = {}
+    ptf = cfg.get("parent")
     if pmode != "off":
-        parents = weekly_zones(daily, now, params)           # 1) mark the weekly demand / supply zones
-        for z in zones:                                       # 2) daily zones inside them
+        if "parents" not in shared:                           # 1) mark the higher-timeframe demand / supply zones
+            shared["parents"] = weekly_zones(daily, now, params) if ptf == "W" else daily_zones(daily, params)
+        parents = shared["parents"]
+        for z in zones:                                       # 2) lower-timeframe zones inside them
             pz = parent_zone(z, parents, pmode)
             if pz is not None:
                 parent_of[id(z)] = pz
@@ -272,7 +324,7 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
             continue                            # V-turn zone: lower quality, not traded
         pz = parent_of.get(id(z))
         if pmode != "off" and pz is None:
-            continue                            # Weekly tab: daily zone must sit inside a weekly zone
+            continue                            # must sit inside a parent (weekly / daily) zone
         vrel = vwap_relation(z, price, vw)
         if cfg.get("require_vwap") and vrel == "against":
             continue                            # BTST: must hold above VWAP
@@ -335,7 +387,7 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
         if z.tier == "B":
             badges.append("Tier B (V-turn)")
         if pz is not None:
-            badges.append(f"Inside weekly {pz.kind} {pz.bottom:,.2f}–{pz.top:,.2f}")
+            badges.append(f"Inside {PARENT_NAME[ptf]} {pz.kind} {pz.bottom:,.2f}–{pz.top:,.2f}")
         if regime not in ("off",):
             badges.append({"up": "Indices up", "down": "Indices down", "mixed": "Indices mixed"}.get(regime, "Index data n/a"))
         if trigger and vol_ok:
@@ -354,7 +406,8 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
             "entry": round(entry, 2), "stop": round(stop, 2),
             "target": round(target, 2) if target else None, "rr": rr, "net_rr": nrr,
             "trigger": trigger if vol_ok else None, "tier": z.tier, "regime": regime, "size_mult": size,
-            "weekly_zone": ({"kind": pz.kind, "top": round(pz.top, 2), "bottom": round(pz.bottom, 2),
+            "tf": tf, "tf_label": TF_NAME[tf],
+            "parent_zone": ({"tf": ptf, "kind": pz.kind, "top": round(pz.top, 2), "bottom": round(pz.bottom, 2),
                              "pattern": pz.pattern, "tests": pz.tests} if pz is not None else None),
             "badges": badges,
             "vwap": round(vw, 2) if vw else None, "vwap_rel": vrel,
@@ -374,7 +427,7 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
            "vwap": vw_series.reindex(df.index[-150:]), "atr": a, "n": len(df), "day": day,
            "approach_atr": cfg["approach_atr"],
            "all_zones": zones if pmode == "off" else [z for z in zones if id(z) in parent_of],
-           "parent_zones": parents}
+           "parent_zones": parents, "parent_tf": ptf}
     return list(best.values()), ctx
 
 
@@ -416,7 +469,8 @@ def _chart(symbol: str, ctx: dict, zones: list | None = None) -> dict:
         "zones": [{"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
                    "start": max(0, z.formed_idx - z.leg_count + 1 - z.base_count - off), "tests": z.tests,
                    "score": z.score} for z in zones],
-        "weekly_zones": [{"kind": z.kind, "top": round(z.top, 2), "bottom": round(z.bottom, 2), "pattern": z.pattern}
+        "parent_tf": ctx.get("parent_tf"),
+        "parent_zones": [{"kind": z.kind, "top": round(z.top, 2), "bottom": round(z.bottom, 2), "pattern": z.pattern}
                          for z in ctx.get("parent_zones") or []],
     }
 

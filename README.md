@@ -36,9 +36,15 @@ Stocks are highlighted by category:
 
 | Tab | Zone timeframe | Trend filter | Extra rules |
 |---|---|---|---|
-| **Intraday** | 15 min (about 1 month) | daily EMA20 | both sides; today's VWAP; target capped at 1× daily ATR |
+| **Intraday** | daily first, then 1 h / 30 min / 15 min inside it | daily EMA20 | both sides; **only zones inside a daily zone of the same kind; one best zone per stock**; today's VWAP; target capped at 1× daily ATR |
 | **BTST** | 60 min (about 3 months) | daily EMA20 | demand only, close in top 40% of day's range **and not below today's VWAP**; target capped at 1.5× daily ATR. Check after 2:45 PM |
 | **Weekly** | weekly first, then daily inside it (about 5 years) | none (the weekly zone sets the direction) | both sides; **only daily zones that sit inside a weekly zone of the same kind**; 20-day VWAP; target capped at 4× daily ATR (swing of 1–2 weeks) |
+
+**Intraday tab, top-down:** the app first marks the **daily** demand / supply zones, then finds zones on the
+**1 hour, 30 min and 15 min** charts and keeps only those fully inside a daily zone of the same kind. Of those it shows
+only the **highest-probability zone per stock**: a tradable setup first, then the highest zone score plus 10 points for
+each other timeframe that has a zone in the same area ("Also a zone on 15m"), then the nearest. The chart opens on the
+winning timeframe with the daily zones as dashed bands.
 
 **Weekly tab, top-down:** the app first finds demand / supply zones on completed **weekly** candles (same rules as
 below) and marks those levels (dashed bands on the chart). Then it finds **daily** zones and keeps only those that lie

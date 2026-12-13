@@ -129,11 +129,23 @@ inside the zone in the last 3 candles), Day vol ≥ 1.5×, Strong close (BTST).
 
 | Tab | Zone chart | Trend filter (badge/score) | Sides | Approach distance | Target cap | Extra |
 |---|---|---|---|---|---|---|
-| **Intraday** | 15‑min | daily EMA20 | demand + supply | 1.0 ATR | 1 × daily ATR | today's VWAP |
+| **Intraday** | daily → 1 h / 30 m / 15 m | daily EMA20 | demand + supply | 1.0 ATR | 1 × daily ATR | today's VWAP; zone inside a daily zone; best zone per stock |
 | **BTST** | 60‑min | daily EMA20 | demand only | 0.6 ATR | 1.5 × daily ATR | close in top 40% of the day's range **and** not below today's VWAP; check after 2:45 PM |
 | **Weekly** | weekly → daily | none (the weekly zone sets the direction) | demand + supply | 1.0 ATR | 4 × daily ATR | 20‑day VWAP; daily zone must sit inside a weekly zone |
 
 Trend = close above EMA **and** EMA rising over the last 5 candles → up (mirror → down), else neutral.
+
+**Intraday tab, top‑down zones** **[PR #10]:**
+1. Detect daily demand / supply zones (section 3 rules) on completed daily candles. These are the marked levels
+   (dashed "Daily demand" / "Daily supply" bands on the chart).
+2. Detect zones on 1‑hour (~3 months), 30‑min and 15‑min (~1 month) candles. Keep a zone only if it lies **fully
+   inside** a daily zone of the same kind.
+3. Each kept zone goes through the normal trade rules (fresh / tested once, daily trend, confirmation, net R:R ≥ 1.8,
+   NIFTY + BANKNIFTY gate). Entry and stop come from that timeframe's zone and ATR.
+4. **Only one zone per stock is shown**, the highest probability: (a) tradable setups (BUY / SELL / SETUP_READY /
+   WATCH) before skipped ones; (b) highest zone score + 10 per other child timeframe with a zone of the same kind
+   overlapping it (badge "Also a zone on 15m"); (c) nearest status. Fields `tf`, `tf_label`, `tf_confluence`,
+   `parent_zone`.
 
 **Weekly tab, top‑down zones** **[PR #10]:**
 1. Build weekly candles from about 5 years of daily data; drop the week still in progress. Need at least 30 weeks.
@@ -141,7 +153,7 @@ Trend = close above EMA **and** EMA rising over the last 5 candles → up (mirro
    on the chart, labelled "W demand" / "W supply").
 3. Detect daily zones. Keep a daily zone only if it lies **fully inside** a weekly zone of the same kind
    (`parent_zone_mode`: `inside` default, `overlap` = any overlap, `off` = old behaviour).
-4. Entry, stop, confirmation and R:R come from the daily zone. Badge "Inside weekly demand A–B"; field `weekly_zone`.
+4. Entry, stop, confirmation and R:R come from the daily zone. Badge "Inside weekly demand A–B"; field `parent_zone`.
    Targets may still be any opposite daily zone.
 5. The weekly‑trend hard filter is **off** on this tab (tab setting `require_htf_trend: False`): price comes back
    into a weekly demand zone during a pullback, when the weekly trend is rarely "up", so with the filter on the tab

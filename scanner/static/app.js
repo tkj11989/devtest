@@ -133,7 +133,7 @@ function card(h) {
 async function openDetail(sym) {
   const h = state.data[state.cat].hits.find((x) => x.symbol === sym);
   const sheet = $("#sheet");
-  const tfLabel = { 15: "15 min", 60: "1 hour", D: "Daily" };
+  const tfLabel = { 15: "15 min", 30: "30 min", 60: "1 hour", D: "Daily" };
   $("#sheet-content").innerHTML = `
     <div class="row"><h2>${esc(h.ticker)}</h2><span class="px">₹${fmt(h.price)}</span></div>
     <span class="tag" style="--c:var(--${h.kind === "demand" ? "green" : "red"});--cbg:var(--${h.kind === "demand" ? "green" : "red"}-bg)">${STATUS_LABEL[h.status]} ${h.kind.toUpperCase()} ZONE · ${h.pattern}</span>
@@ -181,14 +181,15 @@ function drawChart(cv, data, hit, tfLabel) {
   const y = (p) => padT + (hi - p) / (hi - lo) * (H - padT - padB);
   const step = plotW / C.length, x = (i) => 6 + i * step + step / 2;
 
-  // weekly zones (the marked higher-timeframe levels): full-width dashed bands behind the daily zones
-  for (const z of (data.weekly_zones || []).filter((z) => z.bottom < hi && z.top > lo)) {
+  // parent zones (weekly for the Weekly tab, daily for Intraday): full-width dashed bands behind the zones
+  const pLabel = { W: "W", D: "Daily" }[data.parent_tf] || "";
+  for (const z of (data.parent_zones || []).filter((z) => z.bottom < hi && z.top > lo)) {
     const c = z.kind === "demand" ? "46,189,133" : "240,97,109";
     const yt = y(Math.min(z.top, hi)), yb = y(Math.max(z.bottom, lo));
     g.fillStyle = `rgba(${c},0.06)`; g.fillRect(6, yt, plotW, yb - yt);
     g.setLineDash([5, 4]); g.strokeStyle = `rgba(${c},0.7)`; g.lineWidth = 1;
     g.strokeRect(6, yt, plotW, yb - yt); g.setLineDash([]);
-    g.fillStyle = `rgba(${c},0.9)`; g.font = "10px system-ui"; g.fillText(`W ${z.kind}`, 9, yt + 11);
+    g.fillStyle = `rgba(${c},0.9)`; g.font = "10px system-ui"; g.fillText(`${pLabel} ${z.kind}`, 9, yt + 11);
   }
 
   for (const z of near) {

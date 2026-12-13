@@ -4,7 +4,7 @@
   const $ = (s) => document.querySelector(s);
   const fmt = (n, d = 2) => (n == null ? "–" : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const TF = [["intraday", "Intraday", "15m"], ["btst", "BTST", "60m"], ["weekly", "Weekly", "Daily"]];
+  const TF = [["intraday", "Intraday", "1h/30m/15m"], ["btst", "BTST", "60m"], ["weekly", "Weekly", "Daily"]];
   const ST = { in_zone: "IN ZONE", bouncing: "REACTING", approaching: "NEAR" };
   const S = { index: null, files: {}, tf: "intraday", sort: localStorage.pickSort || "vol" };
   const MAX = 20;
@@ -163,7 +163,7 @@
       <p class="muted small">Zones = base of max 3 candles before a strong move, tested at most twice, not broken. A screening aid, not advice.</p>`;
     document.querySelectorAll("[data-mtf]").forEach((b) => b.addEventListener("click", () => { S.tf = b.dataset.mtf; drawDetail(f); }));
     try {
-      const label = { 15: "15 min", 60: "1 hour", D: "Daily" }[t.chart.tf] || t.chart.tf;
+      const label = { 15: "15 min", 30: "30 min", 60: "1 hour", D: "Daily" }[t.chart.tf] || t.chart.tf;
       if (t.chart.candles.length) window.drawChart($("#chart"), t.chart, { zone_top: near ? near.top : NaN }, label);
     } catch (e) { /* chart optional */ }
   }
