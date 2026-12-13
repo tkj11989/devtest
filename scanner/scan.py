@@ -21,7 +21,8 @@ CATEGORIES = {
     "weekly": {"label": "Weekly", "tf": "D", "htf": "W", "sides": ("demand", "supply"),
                "approach_atr": 1.0, "vwap": "rolling", "target_cap": 4.0, "parent": "W",
                # the weekly zone sets the direction, so the weekly-trend filter is off here (backtest: 0 trades with it)
-               "settings": {"require_htf_trend": False},
+               # and the NIFTY + BANKNIFTY gate is off (pullbacks into weekly demand happen while the indices are weak)
+               "settings": {"require_htf_trend": False, "regime_mode": "off"},
                "hint": "Daily zones inside weekly zones, 20-day VWAP (swing 1-2 weeks)"},
 }
 STATUS_ORDER = {"in_zone": 0, "bouncing": 1, "approaching": 2}

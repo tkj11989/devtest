@@ -410,4 +410,5 @@ def test_weekly_zones_skip_unfinished_week():
 def test_weekly_tab_has_no_trend_filter_by_default():
     from scanner.scan import CATEGORIES
     assert CATEGORIES["weekly"]["settings"]["require_htf_trend"] is False
+    assert CATEGORIES["weekly"]["settings"]["regime_mode"] == "off"
     assert "settings" not in CATEGORIES["intraday"] and "settings" not in CATEGORIES["btst"]

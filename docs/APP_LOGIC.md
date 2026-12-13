@@ -96,7 +96,7 @@ Demand (supply is the mirror):
 **Index regime gate (NIFTY + BANKNIFTY)** **[PR #10]**
 * **Intraday:** each index's 15‑min close above its EMA20, EMA20 rising over 5 candles, and close above the session's
   average price (VWAP stand‑in: Yahoo index data has no volume). Mirror for "down".
-* **BTST / Weekly:** each index's daily close above EMA20 and EMA20 rising (mirror for "down").
+* **BTST:** each index's daily close above EMA20 and EMA20 rising (mirror for "down"). Off on the Weekly tab.
 * Both up → "up"; both down → "down"; otherwise "mixed"; missing data → "unknown".
 * Mode `hard` (default): longs only when "up", shorts only when "down", else **SKIP · INDICES**.
   Mode `size`: full size when aligned, half size when mixed, no trade when opposing or unknown. Mode `off`.
@@ -145,7 +145,8 @@ Trend = close above EMA **and** EMA rising over the last 5 candles → up (mirro
    Targets may still be any opposite daily zone.
 5. The weekly‑trend hard filter is **off** on this tab (tab setting `require_htf_trend: False`): price comes back
    into a weekly demand zone during a pullback, when the weekly trend is rarely "up", so with the filter on the tab
-   found 0 trades. Intraday and BTST keep their trend filter. The NIFTY + BANKNIFTY gate is still on.
+   found 0 trades. The NIFTY + BANKNIFTY gate is also **off** here (`regime_mode: off`): its best trades were bought
+   near market lows while both indices fell. Intraday and BTST keep both filters.
 
 ## 6. Intraday tab: first‑hour momentum rule (`scanner/momentum.py`)
 
@@ -222,8 +223,8 @@ first 32–36% of the time**; breakeven needs about 60% (₹20 brokerage) or 44%
 | Same without the index gate, Weekly | 5 trades, **+₹1,919** | 48 trades, **−₹1,961** (+₹29 per trade before costs) |
 | Weekly, daily zone **inside a weekly zone** (default app rules) | 0 trades | 0 trades (with or without the index gate) |
 | Weekly, daily zone **overlapping** a weekly zone, no index gate | 1 trade, −₹383 | 2 trades, −₹823 |
-| Weekly, inside a weekly zone, no index gate, **no HTF trend filter** | 4 trades, **+₹5,083** | 24 trades, 42% win, **+₹5,748** (+₹240 per trade) |
-| **Weekly app default now** (inside weekly zone, no HTF trend filter, index gate on) | 0 trades | 3 trades, **+₹208** |
+| **Weekly app default now**: inside a weekly zone, no index gate, no HTF trend filter | 4 trades, **+₹5,083** | 24 trades, 42% win, **+₹5,748** (+₹240 per trade) |
+| Weekly, inside weekly zone, no HTF trend filter, index gate on | 0 trades | 3 trades, **+₹208** |
 | Same, index gate as half size instead of skip | 0 trades | 11 trades, 27% win, **+₹1,073** |
 | Weekly, no weekly-zone rule, no index gate, no HTF trend filter (for comparison) | 31 trades, +₹7,737 | 264 trades, **−₹8,564** (−₹32 per trade) |
 
