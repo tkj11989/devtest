@@ -236,6 +236,9 @@ first 32–36% of the time**; breakeven needs about 60% (₹20 brokerage) or 44%
 | Weekly, daily zone **inside a weekly zone** (default app rules) | 0 trades | 0 trades (with or without the index gate) |
 | Weekly, daily zone **overlapping** a weekly zone, no index gate | 1 trade, −₹383 | 2 trades, −₹823 |
 | **Weekly app default now**: inside a weekly zone, no index gate, no HTF trend filter | 4 trades, **+₹5,083** | 24 trades, 42% win, **+₹5,748** (+₹240 per trade) |
+| **Intraday daily → 1h/30m/15m, best zone per stock** (app default, 60 days) | 0 trades | 2 trades, **−₹139** |
+| Same, no index gate | 3 trades, −₹360 | 12 trades, 17% win, **−₹924** |
+| Same, no index gate, no daily‑trend filter | 6 trades, −₹173 | 38 trades, 21% win, **−₹2,075** (−₹55 per trade) |
 | Weekly, inside weekly zone, no HTF trend filter, index gate on | 0 trades | 3 trades, **+₹208** |
 | Same, index gate as half size instead of skip | 0 trades | 11 trades, 27% win, **+₹1,073** |
 | Weekly, no weekly-zone rule, no index gate, no HTF trend filter (for comparison) | 31 trades, +₹7,737 | 264 trades, **−₹8,564** (−₹32 per trade) |
