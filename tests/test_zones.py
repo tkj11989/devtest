@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from scanner.data import IST, DemoData, YahooData, completed
-from scanner.scan import _status, analyse
+from scanner.scan import _status, analyse, parent_zone, weekly_zones
 from scanner.zones import Zone, absorption, detect_zones, score_zone, session_vwap, vwap_relation
 
 
@@ -201,6 +201,9 @@ def test_demo_scan_end_to_end():
                 else:
                     assert h["action"] == ("WATCH" if h["status"] == "approaching" else "SETUP_READY")
                 assert "LIMIT" not in h["action"]
+                if cat == "weekly":                                                  # daily zone inside a weekly zone
+                    wz = h["weekly_zone"]
+                    assert wz["kind"] == h["kind"] and wz["bottom"] <= h["zone_bottom"] <= h["zone_top"] <= wz["top"]
                 if cat == "btst":
                     assert h["kind"] == "demand" and "Strong close" in h["badges"]
                     assert h["vwap_rel"] != "against"
@@ -381,3 +384,23 @@ def test_confirmation_volume_check():
     assert not confirm_volume_ok(bars(rows + [(100, 100.5, 99.5, 100.3, 1000)]), 1.1)   # average volume
     assert confirm_volume_ok(bars(rows + [(100, 100.5, 99.5, 100.3, 1200)]), 1.1)       # 1.2x average
     assert confirm_volume_ok(bars(rows + [(100, 100.5, 99.5, 100.3, 1000)]), 0)         # check off
+
+
+def test_parent_zone_inside_and_overlap():
+    wk = [Zone("demand", "DBR", 105.0, 95.0, None, 0, 1, 2.0), Zone("supply", "RBD", 130.0, 135.0, None, 0, 1, 2.0)]
+    inside = Zone("demand", "DBR", 102.0, 98.0, None, 0, 1, 2.0)
+    straddle = Zone("demand", "DBR", 97.0, 93.0, None, 0, 1, 2.0)
+    outside = Zone("demand", "DBR", 90.0, 88.0, None, 0, 1, 2.0)
+    wrong_kind = Zone("supply", "RBD", 100.0, 102.0, None, 0, 1, 2.0)
+    assert parent_zone(inside, wk, "inside") is wk[0]
+    assert parent_zone(straddle, wk, "inside") is None and parent_zone(straddle, wk, "overlap") is wk[0]
+    assert parent_zone(outside, wk, "overlap") is None
+    assert parent_zone(wrong_kind, wk, "overlap") is None
+
+
+def test_weekly_zones_skip_unfinished_week():
+    data = DemoData(days=400)
+    daily = completed(data.candles("NSE:INFY", "D"), "D", data.now())
+    zs = weekly_zones(daily, data.now())
+    assert all(z.formed_at.date() <= daily.index[-1].date() for z in zs)
+    assert weekly_zones(daily.iloc[-60:], data.now()) == []          # fewer than 30 weekly candles

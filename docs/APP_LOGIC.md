@@ -131,9 +131,18 @@ inside the zone in the last 3 candles), Day vol ≥ 1.5×, Strong close (BTST).
 |---|---|---|---|---|---|---|
 | **Intraday** | 15‑min | daily EMA20 | demand + supply | 1.0 ATR | 1 × daily ATR | today's VWAP |
 | **BTST** | 60‑min | daily EMA20 | demand only | 0.6 ATR | 1.5 × daily ATR | close in top 40% of the day's range **and** not below today's VWAP; check after 2:45 PM |
-| **Weekly** | daily | weekly EMA10 | demand + supply | 1.0 ATR | 4 × daily ATR | 20‑day VWAP |
+| **Weekly** | weekly → daily | weekly EMA10 | demand + supply | 1.0 ATR | 4 × daily ATR | 20‑day VWAP; daily zone must sit inside a weekly zone |
 
 Trend = close above EMA **and** EMA rising over the last 5 candles → up (mirror → down), else neutral.
+
+**Weekly tab, top‑down zones** **[PR #10]:**
+1. Build weekly candles from about 5 years of daily data; drop the week still in progress. Need at least 30 weeks.
+2. Detect weekly demand / supply zones with the same rules as section 3. These are the marked levels (dashed bands
+   on the chart, labelled "W demand" / "W supply").
+3. Detect daily zones. Keep a daily zone only if it lies **fully inside** a weekly zone of the same kind
+   (`parent_zone_mode`: `inside` default, `overlap` = any overlap, `off` = old behaviour).
+4. Entry, stop, confirmation and R:R come from the daily zone. Badge "Inside weekly demand A–B"; field `weekly_zone`.
+   Targets may still be any opposite daily zone.
 
 ## 6. Intraday tab: first‑hour momentum rule (`scanner/momentum.py`)
 

@@ -21,7 +21,7 @@ class YahooData:
     Downloads every symbol in one batch request per timeframe."""
 
     INTERVAL = {15: "15m", 60: "60m", "D": "1d"}
-    PERIOD = {15: "1mo", 60: "3mo", "D": "2y"}      # Yahoo caps 15m history at 60 days
+    PERIOD = {15: "1mo", 60: "3mo", "D": "5y"}      # Yahoo caps 15m history at 60 days; 5y daily = ~260 weekly candles
 
     def __init__(self, universe: list[str], download=None):
         self.universe = universe

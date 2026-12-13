@@ -19,8 +19,8 @@ CATEGORIES = {
              "min_close_pos": 0.6, "vwap": "session", "require_vwap": True, "target_cap": 1.5,
              "hint": "60-min demand zones, strong close above VWAP. Check after 2:45 PM"},
     "weekly": {"label": "Weekly", "tf": "D", "htf": "W", "sides": ("demand", "supply"),
-               "approach_atr": 1.0, "vwap": "rolling", "target_cap": 4.0,
-               "hint": "Daily zones, weekly trend, 20-day VWAP (swing 1-2 weeks)"},
+               "approach_atr": 1.0, "vwap": "rolling", "target_cap": 4.0, "parent": "W",
+               "hint": "Daily zones inside weekly zones, weekly trend, 20-day VWAP (swing 1-2 weeks)"},
 }
 STATUS_ORDER = {"in_zone": 0, "bouncing": 1, "approaching": 2}
 MAX_PRIOR_TESTS = 1      # trade only fresh zones (0) or zones tested once before (1)
@@ -40,6 +40,8 @@ SETTINGS = {
     "confirm_vol_mult": 1.1,     # confirming candle volume >= 1.1 x its 20-candle average (0 = off)
     "allow_tier_b": False,       # V-turn zones (no true small base candle) are not traded
     "regime_mode": "hard",       # NIFTY + BANKNIFTY alignment: "hard" (aligned only), "size" (1 / 0.5 / 0), "off"
+    "parent_zone_mode": "inside",  # Weekly tab: daily zone must lie "inside" a weekly zone of the same kind,
+                                   # or just "overlap" it; "off" = no weekly check
 }
 INDICES = ("YF:^NSEI", "YF:^NSEBANK")
 _regime_cache: dict = {}
@@ -195,6 +197,26 @@ def _day_stats(daily_raw: pd.DataFrame) -> dict:
     }
 
 
+def weekly_zones(daily: pd.DataFrame, now, params: ZoneParams | None = None) -> list[Zone]:
+    """Demand / supply zones on completed weekly candles (the week still in progress is left out)."""
+    wk = weekly(daily)
+    if len(wk) and len(daily) and daily.index[-1].date() < wk.index[-1].date():
+        wk = wk.iloc[:-1]                      # this week's Friday has not closed yet
+    return detect_zones(wk, params) if len(wk) >= 30 else []
+
+
+def parent_zone(z: Zone, parents: list[Zone], mode: str) -> Zone | None:
+    """The weekly zone of the same kind that contains (mode 'inside') or overlaps (mode 'overlap') daily zone z."""
+    for pz in parents:
+        if pz.kind != z.kind:
+            continue
+        if mode == "inside" and pz.bottom <= z.bottom and z.top <= pz.top:
+            return pz
+        if mode == "overlap" and z.bottom <= pz.top and pz.bottom <= z.top:
+            return pz
+    return None
+
+
 def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, settings: dict | None = None):
     """Returns (hits, context) where context has candles+zones for charting."""
     cfg = CATEGORIES[category]
@@ -215,6 +237,15 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
     vw_series = session_vwap(raw) if cfg["vwap"] == "session" else rolling_vwap(daily_raw, 20)
     vw = float(vw_series.iloc[-1]) if len(vw_series) and pd.notna(vw_series.iloc[-1]) else None
     zones = detect_zones(df, params)
+    parents: list[Zone] = []
+    pmode = st_["parent_zone_mode"] if cfg.get("parent") else "off"
+    parent_of: dict[int, Zone] = {}
+    if pmode != "off":
+        parents = weekly_zones(daily, now, params)           # 1) mark the weekly demand / supply zones
+        for z in zones:                                       # 2) daily zones inside them
+            pz = parent_zone(z, parents, pmode)
+            if pz is not None:
+                parent_of[id(z)] = pz
     for z in zones:
         z.score = score_zone(z, htf_trend, vwap_relation(z, price, vw), prior_tests(z, len(df)))
     day = _day_stats(daily_raw)
@@ -236,6 +267,9 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
             continue                            # hard filter: no counter-trend (or neutral-trend) setups
         if z.tier == "B" and not st_["allow_tier_b"]:
             continue                            # V-turn zone: lower quality, not traded
+        pz = parent_of.get(id(z))
+        if pmode != "off" and pz is None:
+            continue                            # Weekly tab: daily zone must sit inside a weekly zone
         vrel = vwap_relation(z, price, vw)
         if cfg.get("require_vwap") and vrel == "against":
             continue                            # BTST: must hold above VWAP
@@ -297,6 +331,8 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
             badges.append("Confirming candle volume low")
         if z.tier == "B":
             badges.append("Tier B (V-turn)")
+        if pz is not None:
+            badges.append(f"Inside weekly {pz.kind} {pz.bottom:,.2f}–{pz.top:,.2f}")
         if regime not in ("off",):
             badges.append({"up": "Indices up", "down": "Indices down", "mixed": "Indices mixed"}.get(regime, "Index data n/a"))
         if trigger and vol_ok:
@@ -315,6 +351,8 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
             "entry": round(entry, 2), "stop": round(stop, 2),
             "target": round(target, 2) if target else None, "rr": rr, "net_rr": nrr,
             "trigger": trigger if vol_ok else None, "tier": z.tier, "regime": regime, "size_mult": size,
+            "weekly_zone": ({"kind": pz.kind, "top": round(pz.top, 2), "bottom": round(pz.bottom, 2),
+                             "pattern": pz.pattern, "tests": pz.tests} if pz is not None else None),
             "badges": badges,
             "vwap": round(vw, 2) if vw else None, "vwap_rel": vrel,
             "leg_volume": round(z.leg_volume, 2) if z.leg_volume is not None else None,
@@ -326,11 +364,14 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
         if prev is None or (STATUS_ORDER[st], -z.score) < (STATUS_ORDER[prev["status"]], -prev["score"]):
             best[z.kind] = hit
 
-    tradable = [z for z in zones if prior_tests(z, len(df)) <= MAX_PRIOR_TESTS]
+    tradable = [z for z in zones if prior_tests(z, len(df)) <= MAX_PRIOR_TESTS
+                and (pmode == "off" or id(z) in parent_of)]
     ctx = {"df": df.iloc[-150:], "zones": [z for z in tradable if z.formed_idx >= len(df) - 400],
            "price": price, "trend": htf_trend, "tf": tf, "offset": max(0, len(df) - 150),
            "vwap": vw_series.reindex(df.index[-150:]), "atr": a, "n": len(df), "day": day,
-           "approach_atr": cfg["approach_atr"], "all_zones": zones}
+           "approach_atr": cfg["approach_atr"],
+           "all_zones": zones if pmode == "off" else [z for z in zones if id(z) in parent_of],
+           "parent_zones": parents}
     return list(best.values()), ctx
 
 
@@ -372,6 +413,8 @@ def _chart(symbol: str, ctx: dict, zones: list | None = None) -> dict:
         "zones": [{"kind": z.kind, "pattern": z.pattern, "top": round(z.top, 2), "bottom": round(z.bottom, 2),
                    "start": max(0, z.formed_idx - z.leg_count + 1 - z.base_count - off), "tests": z.tests,
                    "score": z.score} for z in zones],
+        "weekly_zones": [{"kind": z.kind, "top": round(z.top, 2), "bottom": round(z.bottom, 2), "pattern": z.pattern}
+                         for z in ctx.get("parent_zones") or []],
     }
 
 
