@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 IST = ZoneInfo("Asia/Kolkata")
-SPAN_DAYS = {15: 20, 60: 70, "D": 420}         # history used by the demo provider
+SPAN_DAYS = {15: 20, 30: 20, 60: 70, "D": 420}         # history used by the demo provider
 
 
 def now_ist() -> datetime:
@@ -20,8 +20,8 @@ class YahooData:
     """Free, keyless data from Yahoo Finance via the open-source `yfinance` library.
     Downloads every symbol in one batch request per timeframe."""
 
-    INTERVAL = {15: "15m", 60: "60m", "D": "1d"}
-    PERIOD = {15: "1mo", 60: "3mo", "D": "2y"}      # Yahoo caps 15m history at 60 days
+    INTERVAL = {15: "15m", 30: "30m", 60: "60m", "D": "1d"}
+    PERIOD = {15: "1mo", 30: "1mo", 60: "3mo", "D": "5y"}      # Yahoo caps 15m history at 60 days; 5y daily = ~260 weekly candles
 
     def __init__(self, universe: list[str], download=None):
         self.universe = universe
@@ -122,8 +122,8 @@ class DemoData:
         if tf == 15:
             return df.iloc[-SPAN_DAYS[15] * 25:]
         agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
-        if tf == 60:
-            out = df.iloc[-SPAN_DAYS[60] * 25:].resample("60min", offset="15min").agg(agg)
+        if tf in (30, 60):
+            out = df.iloc[-SPAN_DAYS[tf] * 25:].resample(f"{tf}min", offset="15min").agg(agg)
         else:
             out = df.groupby(df.index.normalize()).agg(agg)
         return out.dropna()

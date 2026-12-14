@@ -19,11 +19,11 @@ This repo has two parts:
 
 **Free, no server, no broker account, no API key.** Prices come from Yahoo Finance via the
 open-source [`yfinance`](https://github.com/ranaroussi/yfinance) library. A free **GitHub Actions**
-job runs the scan every 15 minutes during market hours and publishes the results and the app to
+job runs the scan every 5 minutes during market hours and publishes the results and the app to
 free **GitHub Pages**. You open that page on your phone and add it to your home screen.
 
 ```
-GitHub Actions (every 15 min)  ──▶  Yahoo Finance (free)  ──▶  zone scan  ──▶  GitHub Pages  ──▶  📱 your phone
+GitHub Actions (every 5 min)  ──▶  Yahoo Finance (free)  ──▶  zone scan  ──▶  GitHub Pages  ──▶  📱 your phone
 ```
 
 Stocks are highlighted by category:
@@ -36,26 +36,51 @@ Stocks are highlighted by category:
 
 | Tab | Zone timeframe | Trend filter | Extra rules |
 |---|---|---|---|
-| **Intraday** | 15 min (about 1 month) | daily EMA20 | both sides; today's VWAP; target capped at 1× daily ATR |
+| **Intraday** | daily first, then 1 h / 30 min / 15 min inside it | daily EMA20 | both sides; **only zones inside a daily zone of the same kind; one best zone per stock**; today's VWAP; target capped at 1× daily ATR |
 | **BTST** | 60 min (about 3 months) | daily EMA20 | demand only, close in top 40% of day's range **and not below today's VWAP**; target capped at 1.5× daily ATR. Check after 2:45 PM |
-| **Weekly** | daily (about 2 years) | weekly EMA10 | both sides; 20-day VWAP; target capped at 4× daily ATR (swing of 1–2 weeks) |
+| **Weekly** | weekly first, then daily inside it (about 5 years) | none (the weekly zone sets the direction) | both sides; **only daily zones that sit inside a weekly zone of the same kind**; 20-day VWAP; target capped at 4× daily ATR (swing of 1–2 weeks) |
+
+**Intraday tab, top-down:** the app first marks the **daily** demand / supply zones, then finds zones on the
+**1 hour, 30 min and 15 min** charts and keeps only those fully inside a daily zone of the same kind. Of those it shows
+only the **highest-probability zone per stock**: a tradable setup first, then the highest zone score plus 10 points for
+each other timeframe that has a zone in the same area ("Also a zone on 15m"), then the nearest. The chart opens on the
+winning timeframe with the daily zones as dashed bands.
+
+**Weekly tab, top-down:** the app first finds demand / supply zones on completed **weekly** candles (same rules as
+below) and marks those levels (dashed bands on the chart). Then it finds **daily** zones and keeps only those that lie
+fully inside a weekly zone of the same kind (daily demand inside weekly demand, daily supply inside weekly supply).
+The daily zone gives the entry and stop; the weekly zone is shown as a badge. Setting `parent_zone_mode`:
+`inside` (default), `overlap`, or `off`.
 
 **Trades come from the zones**, for your 20 stocks only. Each tab groups them by what to do:
 
-* **Trade now (BUY / SELL):** price is inside the zone or reacting from it in the last 3 candles.
-* **Place a limit order (BUY LIMIT / SELL LIMIT):** price is close to the zone. The entry is the zone's proximal line.
-* **Watch:** the zone qualifies, but the target is less than 1.5× the risk, so it is not a trade.
+* **Confirmed (BUY / SELL):** the zone was touched in the last 3 candles and the last closed candle confirmed the
+  reversal: it closed back above the zone's top (demand), or closed above the prior 2 candles' high after a touch
+  candle with a lower wick ≥ 35% of its range. Supply is the mirror. There are no blind limit orders.
+* **Setup ready:** price is at the zone; wait for that confirming close.
+* **Watch:** price is approaching the zone.
+* **Skipped:** the reward after costs and slippage is less than 1.8× the risk after costs (SKIP · FEES), or the
+  setup is too small even before costs (NO TRADE).
+
+Only **with‑trend** setups are shown: demand when the higher‑timeframe trend is up (close above its EMA and the EMA
+rising), supply when it is down. The stop is 0.35 ATR beyond the zone (at least 0.75 ATR from the entry).
 
 A zone is only traded when its **base is 1–2 candles** and it is **fresh** (price has not come back to it
 before) or **tested once** before the current visit. Each card shows the zone, Fresh / Tested once, base
-candles, entry, stop (beyond the zone), target (nearest opposite zone), R:R and the quantity and maximum loss
+candles, entry, stop (beyond the zone), target (nearest opposite zone), net R:R and the quantity and maximum loss
 for your capital per trade (₹10,000 by default). Tap a card to open a chart with the zones drawn on it.
 
 ### How zones are detected (`scanner/zones.py`)
 
-* **Base** = 1–2 candles with body ≤ 50% of their range (price paused). Longer consolidations are ignored.
-* **Leg-out** = a candle with body ≥ 60% of its range and range ≥ 1.2× ATR that closes beyond the base,
-  on **volume ≥ 1.2× the average of the previous 20 candles**. A breakout without volume is ignored.
+* **Base** = max 2 small candles (body ≤ 50% of their range) right where the rally (or drop) starts. Only those are
+  the base; any earlier small candles are ignored. If there is no small candle (a V‑turn), the last red candle before
+  the green run is the base. The demand zone is drawn where the green candles start.
+* **Leg-out** = either one **explosive** candle (body ≥ 60% of its range, range ≥ 1.2× ATR) or a **run of 2+
+  consecutive green (red for supply) candles, each with body ≥ 60%** of its range (up to 5 candles), on
+  **volume ≥ 1.2× the average of the previous 20 candles**.
+* **Structure break:** the leg-out must **close above the previous swing high** (demand) or below the previous swing
+  low (supply). A swing high is the highest candle of 2 on each side, confirmed before the base; if there is none above
+  the base in the last 100 candles, the leg must make a new 100-candle high. No break, no zone.
 * Rally out of the base gives a **demand** zone (DBR / RBR). A drop out of the base gives a
   **supply** zone (RBD / DBD).
 * Demand zone = highest base body (proximal) down to the lowest low (distal). Supply is the mirror.
@@ -70,7 +95,7 @@ for your capital per trade (₹10,000 by default). Tap a card to open a chart wi
   ≤ 0.7 ATR, meaning big orders absorbed the other side.
 * **Score (0–100)**: leg strength 20, freshness 20, base candles 10 (1 = 10, 2 = 8), reversal pattern 5,
   higher-timeframe trend 15, leg-out volume 15, VWAP agreement 15.
-* **Stop** = beyond the distal line by 0.25 ATR, and never closer than 0.5 ATR to the entry. **Target** = nearest
+* **Stop** = beyond the distal line by 0.35 ATR, and never closer than 0.75 ATR to the entry. **Target** = nearest
   opposite zone (else recent swing, else 2R), capped at a typical move for the timeframe.
 * App filters **VWAP ✓** (VWAP supports the trade) and **Volume ✓** (leg-out volume ≥ 1.5× or absorption).
 
@@ -85,7 +110,10 @@ All the thresholds are in `ZoneParams` and `CATEGORIES` (`scanner/scan.py`), so 
    * **Android (Chrome):** menu ⋮ → *Add to Home screen*
    * **iPhone (Safari):** Share → *Add to Home Screen*
 
-After that it updates by itself every 15 minutes, 09:30–15:15 IST, plus once at 16:05 after the close.
+After that it updates by itself every 5 minutes, 09:15–15:30 IST, plus once at 16:05 after the close. The app reloads
+the results every 5 minutes while it is open. GitHub's own schedule is best-effort (runs can be late or skipped), so
+a second workflow, `ticker.yml`, starts at 09:10 IST and itself starts the scan every 5 minutes until 15:35;
+backup start times take over if one is skipped. Schedules run only from the default branch (`master`).
 Public repos get GitHub Actions minutes free.
 
 **Your own stock list:** copy `scanner/watchlist.example.txt` to `scanner/watchlist.txt`, edit it and push.
@@ -104,8 +132,8 @@ For each of your stocks, My 20 shows the nearest **demand zone below** and **sup
 ### Good to know
 
 * **Delays:** Yahoo data for NSE can lag the live market by a few minutes, and GitHub can start scheduled
-  runs 5–20 minutes late at busy times. The app shows **"Delayed"** when results are older than
-  40 minutes during market hours. That's fine for Weekly and BTST (check BTST after 2:45 PM). For fast
+  runs late at busy times (the ticker workflow keeps it close to every 5 minutes). The app shows **"Delayed"**
+  when results are older than 15 minutes during market hours. That's fine for Weekly and BTST (check BTST after 2:45 PM). For fast
   intraday entries, confirm on your broker's live chart.
 * **Unofficial API:** Yahoo's endpoint is free but unofficial, so it can change or rate-limit. If a whole
   scan fails, nothing is published and the last good results stay up.

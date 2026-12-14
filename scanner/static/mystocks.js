@@ -4,7 +4,7 @@
   const $ = (s) => document.querySelector(s);
   const fmt = (n, d = 2) => (n == null ? "–" : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const TF = [["intraday", "Intraday", "15m"], ["btst", "BTST", "60m"], ["weekly", "Weekly", "Daily"]];
+  const TF = [["intraday", "Intraday", "1h/30m/15m"], ["btst", "BTST", "60m"], ["weekly", "Weekly", "Daily"]];
   const ST = { in_zone: "IN ZONE", bouncing: "REACTING", approaching: "NEAR" };
   const S = { index: null, files: {}, tf: "intraday", sort: localStorage.pickSort || "vol" };
   const MAX = 20;
@@ -145,7 +145,8 @@
     const zrow = (z) => `<tr class="${z.kind}"><td>${z.kind === "demand" ? "Demand" : "Supply"}</td><td>${fmt(z.bottom)}–${fmt(z.top)}</td>
       <td>${ST[z.status] || `${fmt(Math.abs(z.distance_pct))}%`}</td><td>${z.pattern}</td><td>${z.prior_tests ? "once" : "fresh"}</td><td>${Math.round(z.score)}</td></tr>`;
     const setups = (t.setups || []).map((h) => `<div class="plan"><div>${h.kind === "demand" ? "Buy" : "Sell"} entry<b>${fmt(h.entry)}</b></div>
-      <div>Stop<b>${fmt(h.stop)}</b></div><div>Target<b>${fmt(h.target)}</b></div><div>R:R<b>${h.rr ?? "–"}</b></div></div>`).join("");
+      <div>Stop<b>${fmt(h.stop)}</b></div><div>Target<b>${fmt(h.target)}</b></div><div>Net R:R<b>${h.net_rr ?? "–"}</b></div></div>
+      <div class="muted small">${esc((h.action || "").replaceAll("_", " "))}</div>`).join("");
     $("#sheet-content").innerHTML = `
       <div class="row"><h2>${esc(f.ticker)}</h2><span class="px">₹${fmt(t.price)}</span></div>
       <div class="seg">${TF.map(([k, label, tf]) => `<button data-mtf="${k}" class="${k === S.tf ? "active" : ""}" ${f.tf[k] ? "" : "disabled"}>${label} · ${tf}</button>`).join("")}</div>
@@ -162,7 +163,7 @@
       <p class="muted small">Zones = base of max 3 candles before a strong move, tested at most twice, not broken. A screening aid, not advice.</p>`;
     document.querySelectorAll("[data-mtf]").forEach((b) => b.addEventListener("click", () => { S.tf = b.dataset.mtf; drawDetail(f); }));
     try {
-      const label = { 15: "15 min", 60: "1 hour", D: "Daily" }[t.chart.tf] || t.chart.tf;
+      const label = { 15: "15 min", 30: "30 min", 60: "1 hour", D: "Daily" }[t.chart.tf] || t.chart.tf;
       if (t.chart.candles.length) window.drawChart($("#chart"), t.chart, { zone_top: near ? near.top : NaN }, label);
     } catch (e) { /* chart optional */ }
   }

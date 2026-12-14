@@ -1,0 +1,41 @@
+name: Market-hours ticker
+
+# GitHub's own schedule is best-effort: runs are often delayed or skipped, so a 5-minute cron alone is not reliable.
+# This job starts once in the morning and itself starts the "Zone scanner" workflow every 5 minutes until 15:35 IST.
+# Extra start times are backups: if one is skipped a later one takes over; queued duplicates exit at once.
+on:
+  schedule:
+    - cron: "40 3 * * 1-5"       # 09:10 IST (times are UTC)
+    - cron: "10,40 4-8 * * 1-5"  # backups through the day
+  workflow_dispatch:
+
+permissions:
+  actions: write                 # to start the scanner workflow
+
+concurrency:
+  group: ticker
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355         # GitHub's job limit is 360; a queued backup run continues after this one
+    steps:
+      - name: Start the scan every 5 minutes, 09:15-15:30 IST
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.event.repository.default_branch }}
+        run: |
+          started=$(date +%s)
+          while :; do
+            now=$(TZ=Asia/Kolkata date +%H%M); dow=$(TZ=Asia/Kolkata date +%u)
+            [ "$dow" -gt 5 ] && { echo "weekend"; exit 0; }
+            [ "$now" -ge 1535 ] && { echo "market closed"; exit 0; }
+            [ $(( $(date +%s) - started )) -gt $(( 345 * 60 )) ] && { echo "job time limit, a backup run continues"; exit 0; }
+            if [ "$now" -ge 0915 ]; then
+              gh api -X POST "repos/$REPO/actions/workflows/scanner.yml/dispatches" -f ref="$REF" \
+                && echo "$(TZ=Asia/Kolkata date +%H:%M) scan started" || echo "dispatch failed, retry next tick"
+            fi
+            sleep $(( 300 - $(date +%s) % 300 + 5 ))      # next 5-minute mark (+5 s)
+          done

@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from scanner.data import IST, DemoData, YahooData, completed
-from scanner.scan import _status, analyse
+from scanner.scan import _status, analyse, parent_zone, weekly_zones
 from scanner.zones import Zone, absorption, detect_zones, score_zone, session_vwap, vwap_relation
 
 
@@ -46,10 +46,29 @@ def _dbr_with_base(n_base):
     return [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
 
 
-def test_base_limited_to_two_candles():
+def test_base_is_last_two_small_candles():
     assert _dbr_with_base(1)[0].base_count == 1
     assert _dbr_with_base(2)[0].base_count == 2
-    assert _dbr_with_base(3) == []         # 3 base candles: rejected, not truncated to 2
+    z = _dbr_with_base(4)[0]               # only the 2 small candles where the rally starts are the base
+    assert z.base_count == 2 and z.pattern == "DBR"
+
+
+def test_reference_chart_zone_at_start_of_green_candles():
+    # user's reference chart: drop, ~7 small candles, strong green + explosive green closing above the swing high
+    chart = [
+        (85.0, 86.0, 80.0, 82.0), (82.0, 92.5, 81.5, 92.0), (92.0, 97.5, 91.5, 97.0), (97.0, 98.0, 95.0, 95.5),
+        (95.5, 101.0, 95.0, 99.0), (99.0, 101.0, 94.5, 95.0),
+        (95.0, 95.5, 87.5, 88.0), (88.0, 89.5, 85.5, 86.0), (86.0, 87.5, 83.0, 84.5), (85.0, 86.0, 81.5, 82.0),
+        (82.0, 83.5, 80.5, 82.1), (82.3, 82.6, 80.8, 81.0), (80.8, 83.2, 79.5, 83.0), (83.0, 88.0, 82.8, 84.0),
+        (84.0, 84.6, 83.0, 84.3), (84.8, 85.5, 83.3, 84.1), (84.2, 84.6, 84.0, 84.4),   # all small: quiet area
+        (84.4, 90.0, 84.0, 89.5, 3000), (89.5, 106.0, 89.0, 104.0, 5000),
+        (104.0, 108.0, 98.0, 101.0), (101.0, 104.0, 99.5, 103.5), (103.5, 107.0, 102.5, 105.0),
+    ]
+    z = [z for z in detect_zones(bars(noise(30, 84) + chart)) if z.kind == "demand"]
+    assert len(z) == 1
+    z = z[0]
+    assert z.base_count == 2 and z.leg_count == 2 and z.bos_level == pytest.approx(101.0)
+    assert z.proximal == pytest.approx(84.8) and z.distal == pytest.approx(83.3)   # where the green candles start
 
 
 def test_prior_tests_fresh_or_single():
@@ -169,9 +188,26 @@ def test_demo_scan_end_to_end():
                 assert h["rr"] is None or h["rr"] < 15     # min-risk floor prevents absurd R:R
                 assert h["base_count"] <= 2 and h["prior_tests"] <= 1
                 assert h["freshness"] == ("fresh" if h["prior_tests"] == 0 else "single")
-                ok = h["rr"] is not None and h["rr"] >= 1.5
                 side = "BUY" if h["kind"] == "demand" else "SELL"
-                assert h["action"] == ("WATCH" if not ok else side + " LIMIT" if h["status"] == "approaching" else side)
+                if cat != "weekly":                                                  # weekly: the weekly zone sets direction
+                    assert h["trend"] == ("up" if h["kind"] == "demand" else "down")  # HTF trend is a hard filter
+                ok = h["net_rr"] is not None and h["net_rr"] >= 1.8
+                assert h["tier"] == "A"                                              # tier B not traded by default
+                if not ok:
+                    assert h["action"] in ("NO_TRADE", "SKIP_FEE_DRAG")
+                elif h["size_mult"] == 0:
+                    assert h["action"] == "SKIP_REGIME" and h["regime"] != ("up" if h["kind"] == "demand" else "down")
+                elif h["trigger"]:
+                    assert h["action"] == side and h["status"] != "approaching"
+                else:
+                    assert h["action"] == ("WATCH" if h["status"] == "approaching" else "SETUP_READY")
+                assert "LIMIT" not in h["action"]
+                if cat in ("weekly", "intraday"):                                    # zone inside a weekly / daily zone
+                    wz = h["parent_zone"]
+                    assert wz["tf"] == ("W" if cat == "weekly" else "D")
+                    assert wz["kind"] == h["kind"] and wz["bottom"] <= h["zone_bottom"] <= h["zone_top"] <= wz["top"]
+                if cat == "intraday":
+                    assert h["tf"] in (60, 30, 15) and len(hits) == 1                # best zone only
                 if cat == "btst":
                     assert h["kind"] == "demand" and "Strong close" in h["badges"]
                     assert h["vwap_rel"] != "against"
@@ -211,3 +247,202 @@ def test_yahoo_parsing_and_batching():
     assert (d.index == d.index.normalize()).all()
     with pytest.raises(LookupError):
         yd.candles("BSE:BAD", 15)
+
+
+def _dbr_leg(leg):
+    rows = noise(30)                                       # swing highs at 100.5
+    rows += [(100, 100.2, 97.0, 97.2)]                     # leg-in: drop
+    rows += [(97.2, 97.8, 96.8, 97.4)]                     # base
+    rows += leg
+    rows += noise(6, 103)                                  # price stays above the zone
+    return [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
+
+
+def _run(n, start=97.4, step=0.9):
+    """n consecutive green candles, body 0.9 of range 1.1 (strong body, NOT explosive on their own)."""
+    out = []
+    for i in range(n):
+        o = start + i * step
+        out.append((o, o + step + 0.1, o - 0.1, o + step, 3000 if i == 0 else 1000))
+    return out
+
+
+def test_leg_out_run_of_strong_candles_breaking_previous_high():
+    z = _dbr_leg(_run(4))                                  # 97.4 -> 101.0 closes above the 100.5 swing high
+    assert len(z) == 1
+    assert z[0].leg_count == 4 and z[0].bos_level == pytest.approx(100.5)
+
+
+def test_leg_out_must_break_previous_high():
+    assert _dbr_leg(_run(2)) == []                         # strong run, but stops at 99.2 < 100.5
+    explosive = [(97.4, 99.6, 97.3, 99.5, 3000)]           # explosive candle that fails to cut the high
+    assert _dbr_leg(explosive) == []
+
+
+def test_leg_out_single_candle_must_be_explosive():
+    assert _dbr_leg([(97.4, 101.0, 97.3, 100.9, 3000)])    # explosive and breaks 100.5
+    weak = [(100.0, 100.9, 99.9, 100.8, 3000)]             # gap-up small candle: strong body, breaks 100.5, not explosive
+    assert _dbr_leg(weak) == []
+
+
+def test_no_small_candle_last_red_candle_is_the_base():
+    rows = noise(30)                                       # swing highs at 100.5
+    rows += [(100, 100.2, 98.0, 98.2)]                     # drop
+    rows += [(98.2, 98.4, 96.9, 97.0)]                     # last red candle (big body, not small)
+    rows += _run(4, start=97.0, step=1.0)                  # strong green run, closes 101.0 > 100.5
+    rows += noise(6, 103)
+    z = [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
+    assert len(z) == 1 and z[0].base_count == 1 and z[0].pattern == "DBR"
+    assert z[0].proximal == pytest.approx(98.2)            # red candle's body top
+    assert z[0].distal == pytest.approx(96.9)              # lowest low of the red candle / first green
+
+
+def test_leg_out_must_close_above_previous_high_not_just_wick():
+    leg = [(97.4, 99.5, 97.3, 99.4, 3000), (99.4, 100.9, 99.3, 100.4)]   # wick 100.9 crosses 100.5, close 100.4 does not
+    assert _dbr_leg(leg) == []
+
+
+# ---- confirmation, HTF filter and cost-aware R:R (scanner/scan.py) ----
+from scanner.scan import confirmation, net_rr, round_trip_cost
+
+
+def _demand_zone():
+    return Zone("demand", "DBR", proximal=100.0, distal=99.0, formed_at=None, formed_idx=0, base_count=1, leg_strength=2.0)
+
+
+def test_no_confirmation_while_price_just_sits_in_zone():
+    df = bars(noise(10, 103) + [(101, 101.2, 99.8, 100.0), (100.0, 100.2, 99.6, 99.9)])   # in zone, closes inside
+    assert confirmation(df, _demand_zone(), a=1.0) is None
+
+
+def test_confirmation_close_back_above_proximal():
+    df = bars(noise(10, 103) + [(101, 101.2, 99.8, 99.9), (99.9, 100.8, 99.7, 100.6)])    # dipped in, closed back above
+    assert confirmation(df, _demand_zone(), a=1.0) == "reclaim"
+
+
+def test_confirmation_wick_rejection_then_break_of_prior_highs():
+    rows = noise(10, 103) + [(100.9, 101.0, 99.5, 100.7),     # touch: lower wick 1.2 of 1.5 range (80%)
+                             (100.7, 101.1, 100.4, 100.9),
+                             (100.9, 101.6, 100.8, 101.5)]    # closes above the prior 2 highs (101.1)
+    assert confirmation(bars(rows), _demand_zone(), a=1.0) == "breakout"
+
+
+def test_close_below_distal_buffer_cancels_setup():
+    rows = noise(10, 103) + [(100, 100.1, 98.5, 98.6), (98.6, 100.8, 98.5, 100.6)]       # closed 98.6 < 99 - 0.25
+    assert confirmation(bars(rows), _demand_zone(), a=1.0) is None
+
+
+def test_supply_mirror():
+    z = Zone("supply", "RBD", proximal=100.0, distal=101.0, formed_at=None, formed_idx=0, base_count=1, leg_strength=2.0)
+    rows = noise(10, 97) + [(99, 100.2, 98.8, 100.1), (100.1, 100.3, 99.2, 99.4)]          # poked in, closed back below
+    assert confirmation(bars(rows), z, a=1.0) == "reclaim"
+
+
+def test_net_rr_accounts_for_costs():
+    # delivery trade, Rs10k: 2% target / 1% stop is 2R gross but well under 1.8 after ~Rs69 costs + slippage
+    gross = (102 - 100) / (100 - 99)
+    net = net_rr(100, 99, 102, 1, "weekly")
+    assert gross == 2 and net < 1.0
+    assert round_trip_cost(100, 102, 1, "weekly") > 60          # Rs20 x 2 brokerage + 0.1% STT x 2 + slippage
+    assert net_rr(100, 99, 102, 1, "intraday") > net           # intraday charges are much lower
+    assert net_rr(100, 95, 112, 1, "weekly") >= 1.8            # wide swing plan survives the costs
+
+
+def test_zone_tiers_true_base_A_v_turn_B():
+    assert _dbr_leg(_run(4))[0].tier == "A"                 # 1 small base candle
+    rows = noise(30) + [(100, 100.2, 98.0, 98.2), (98.2, 98.4, 96.9, 97.0)] + _run(4, start=97.0, step=1.0) + noise(6, 103)
+    z = [z for z in detect_zones(bars(rows)) if z.kind == "demand"]
+    assert z[0].tier == "B"                                  # V-turn: last red candle as base
+
+
+def test_leg_out_needs_displacement():
+    # small swing high just above the base, broken by 2 strong but tiny candles: no explosive candle, < 1.5 ATR move
+    rows = noise(30, 97.6)                                   # swing highs at 98.1
+    rows += [(97.6, 97.7, 96.9, 97.0)]                       # leg-in: small drop
+    rows += [(97.0, 97.3, 96.8, 97.1)]                       # base
+    rows += [(97.1, 97.65, 97.05, 97.6, 3000), (97.6, 98.25, 97.55, 98.2)]   # strong bodies, +1.1 total, closes > 98.1
+    rows += noise(6, 99)
+    assert [z for z in detect_zones(bars(rows)) if z.kind == "demand"] == []
+
+
+def test_regime_size_modes():
+    from scanner.scan import regime_size
+    assert regime_size("up", "demand", "hard") == 1 and regime_size("mixed", "demand", "hard") == 0
+    assert regime_size("down", "supply", "hard") == 1 and regime_size("up", "supply", "hard") == 0
+    assert regime_size("mixed", "demand", "size") == 0.5 and regime_size("down", "demand", "size") == 0
+    assert regime_size("unknown", "demand", "size") == 0 and regime_size("down", "demand", "off") == 1
+
+
+def test_index_state_intraday_and_daily():
+    from scanner.scan import _index_state
+    up = bars([(100 + i * 0.2, 100.4 + i * 0.2, 99.9 + i * 0.2, 100.3 + i * 0.2) for i in range(40)])
+    down = bars([(100 - i * 0.2, 100.1 - i * 0.2, 99.6 - i * 0.2, 99.7 - i * 0.2) for i in range(40)])
+    assert _index_state(up, False) == "up" and _index_state(down, False) == "down"
+    assert _index_state(up, True) == "up" and _index_state(down, True) == "down"
+    assert _index_state(up.iloc[:10], True) == "unknown"
+
+
+def test_confirmation_volume_check():
+    from scanner.scan import confirm_volume_ok
+    rows = noise(25)
+    assert not confirm_volume_ok(bars(rows + [(100, 100.5, 99.5, 100.3, 1000)]), 1.1)   # average volume
+    assert confirm_volume_ok(bars(rows + [(100, 100.5, 99.5, 100.3, 1200)]), 1.1)       # 1.2x average
+    assert confirm_volume_ok(bars(rows + [(100, 100.5, 99.5, 100.3, 1000)]), 0)         # check off
+
+
+def test_parent_zone_inside_and_overlap():
+    wk = [Zone("demand", "DBR", 105.0, 95.0, None, 0, 1, 2.0), Zone("supply", "RBD", 130.0, 135.0, None, 0, 1, 2.0)]
+    inside = Zone("demand", "DBR", 102.0, 98.0, None, 0, 1, 2.0)
+    straddle = Zone("demand", "DBR", 97.0, 93.0, None, 0, 1, 2.0)
+    outside = Zone("demand", "DBR", 90.0, 88.0, None, 0, 1, 2.0)
+    wrong_kind = Zone("supply", "RBD", 100.0, 102.0, None, 0, 1, 2.0)
+    assert parent_zone(inside, wk, "inside") is wk[0]
+    assert parent_zone(straddle, wk, "inside") is None and parent_zone(straddle, wk, "overlap") is wk[0]
+    assert parent_zone(outside, wk, "overlap") is None
+    assert parent_zone(wrong_kind, wk, "overlap") is None
+
+
+def test_weekly_zones_skip_unfinished_week():
+    data = DemoData(days=400)
+    daily = completed(data.candles("NSE:INFY", "D"), "D", data.now())
+    zs = weekly_zones(daily, data.now())
+    assert all(z.formed_at.date() <= daily.index[-1].date() for z in zs)
+    assert weekly_zones(daily.iloc[-60:], data.now()) == []          # fewer than 30 weekly candles
+
+
+def test_weekly_tab_has_no_trend_filter_by_default():
+    from scanner.scan import CATEGORIES
+    assert CATEGORIES["weekly"]["settings"]["require_htf_trend"] is False
+    assert CATEGORIES["weekly"]["settings"]["regime_mode"] == "off"
+    assert "settings" not in CATEGORIES["intraday"] and "settings" not in CATEGORIES["btst"]
+
+
+def test_intraday_multi_timeframe_best_zone():
+    from scanner.scan import CATEGORIES, analyse as an
+    assert CATEGORIES["intraday"]["child_tfs"] == (60, 30, 15) and CATEGORIES["intraday"]["parent"] == "D"
+    data = DemoData(days=300)
+    for sym in ("NSE:INFY", "NSE:TCS", "NSE:SBIN", "NSE:RELIANCE", "NSE:HDFCBANK", "NSE:ITC"):
+        hits, ctx = an(data, sym, "intraday")
+        assert len(hits) <= 1
+        if hits:
+            assert ctx["tf"] == hits[0]["tf"]                                  # chart is the chosen timeframe
+            assert "tf_confluence" in hits[0]
+        assert ctx is None or ctx["parent_tf"] == "D"
+        for t in (60, 30, 15):                                                  # each timeframe alone still works
+            h1, c1 = an(data, sym, "intraday", tf=t)
+            assert c1 is None or c1["tf"] == t
+
+
+def test_probability_key_prefers_tradable_then_quality():
+    from scanner.scan import probability_key
+    base = {"status": "in_zone", "score": 50, "tf_confluence": 0}
+    a = {**base, "action": "NO_TRADE", "score": 90}
+    b = {**base, "action": "SETUP_READY"}
+    c = {**base, "action": "WATCH", "status": "approaching", "tf_confluence": 1}
+    assert sorted([a, b, c], key=probability_key) == [c, b, a]      # confluence +10 beats readiness at equal score
+
+
+def test_demo_30_minute_candles():
+    data = DemoData(days=30)
+    m30 = data.candles("NSE:INFY", 30)
+    assert str(m30.index[0].time()) == "09:15:00" and (m30.index[1] - m30.index[0]).seconds == 1800

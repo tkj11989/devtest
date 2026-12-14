@@ -2,11 +2,13 @@ const $ = (s) => document.querySelector(s);
 const TABS = ["mine", "intraday", "btst", "weekly"];
 const state = { cat: TABS.includes(localStorage.cat) ? localStorage.cat : "mine", side: "all", status: null, flags: new Set(), q: "", data: {}, meta: null };
 const SECTIONS = [          // zone trades grouped by what to do now
-  ["now", "Trade now · price is at a fresh / once-tested zone", "green"],
-  ["limit", "Place a limit order at the zone", "blue"],
-  ["watch", "Watch · reward below 1.5× risk", "muted"],
+  ["now", "Confirmed · candle closed back out of the zone", "green"],
+  ["ready", "At the zone · wait for a confirming close", "amber"],
+  ["watch", "Approaching a zone", "blue"],
+  ["skip", "Skipped · indices against the trade, or reward too small after costs", "muted"],
 ];
-const GROUP = (h) => (h.action === "BUY" || h.action === "SELL" ? "now" : h.action?.endsWith("LIMIT") ? "limit" : "watch");
+const GROUP = (h) => ({ BUY: "now", SELL: "now", SETUP_READY: "ready", WATCH: "watch" }[h.action] || "skip");
+const ACTION_LABEL = { BUY: "BUY", SELL: "SELL", SETUP_READY: "SETUP READY", WATCH: "WATCH", SKIP_FEE_DRAG: "SKIP · FEES", SKIP_REGIME: "SKIP · INDICES", NO_TRADE: "NO TRADE" };
 const cap = () => Math.max(1000, +localStorage.focusCap || 10000);
 const STATUS_LABEL = { in_zone: "IN", bouncing: "REACTING FROM", approaching: "APPROACHING" };
 const fmt = (n, d = 2) => (n == null ? "–" : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -78,7 +80,7 @@ function render() {
   if (t) {
     const sameDay = t.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) === new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" });
     const opts = { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata", ...(sameDay ? {} : { day: "numeric", month: "short" }) };
-    const stale = marketOpen() && Date.now() - t.getTime() > 40 * 60000;
+    const stale = marketOpen() && Date.now() - t.getTime() > 15 * 60000;
     $("#updated").innerHTML = `${stale ? '<span style="color:var(--amber)">Delayed · </span>' : ""}Updated ${t.toLocaleString("en-IN", opts)}`;
   }
 
@@ -113,7 +115,7 @@ function card(h) {
   return `<div class="card ${h.kind} ${h.status}" data-sym="${esc(h.symbol)}">
     <div class="row"><span class="tk">${esc(h.ticker)}</span>
       <span><span class="px">₹${fmt(h.price)}</span><span class="chg ${chg}">${h.change_pct >= 0 ? "+" : ""}${fmt(h.change_pct)}%</span></span></div>
-    <div><span class="pill ${h.action === "WATCH" ? "na" : h.kind === "demand" ? "pass" : "fail"}">${esc(h.action || "WATCH")}</span>
+    <div><span class="pill ${GROUP(h) === "now" ? (h.kind === "demand" ? "pass" : "fail") : GROUP(h) === "ready" ? "warn" : "na"}">${esc(ACTION_LABEL[h.action] || h.action)}</span>
       <span class="tag">${STATUS_LABEL[h.status]} ${h.kind.toUpperCase()} ZONE · ${h.pattern}</span></div>
     <div class="meta"><span>Zone <b>${fmt(h.zone_bottom)} – ${fmt(h.zone_top)}</b></span>
       <span>${h.status === "in_zone" ? "Inside" : `${fmt(Math.abs(h.distance_pct))}% away`}</span>
@@ -122,15 +124,16 @@ function card(h) {
       ${h.leg_volume ? `<span>Leg vol <b class="${h.leg_volume >= 1.5 ? "up" : ""}">${h.leg_volume}×</b></span>` : ""}</div>
     ${h.badges.length ? `<div class="badges">${h.badges.map((b) => `<span class="badge">${esc(b)}</span>`).join("")}</div>` : ""}
     <div class="plan"><div>Entry<b>${fmt(h.entry)}</b></div><div>Stop<b>${fmt(h.stop)}</b></div>
-      <div>Target<b>${fmt(h.target)}</b></div><div>R:R<b>${h.rr ?? "–"}</b></div></div>
-    ${h.action !== "WATCH" && h.entry ? `<div class="muted small">Qty ${Math.floor(cap() / h.entry)} for ₹${fmt(cap(), 0)} · max loss ₹${fmt(Math.floor(cap() / h.entry) * Math.abs(h.entry - h.stop), 0)}</div>` : ""}
+      <div>Target<b>${fmt(h.target)}</b></div><div>Net R:R<b>${h.net_rr ?? "–"}</b></div></div>
+    ${GROUP(h) === "now" && h.entry ? (() => { const m = h.size_mult ?? 1, q = Math.floor(cap() * m / h.entry);
+      return `<div class="muted small">Qty ${q} for ₹${fmt(cap() * m, 0)}${m < 1 ? " (half size: indices mixed)" : ""} · max loss ₹${fmt(q * Math.abs(h.entry - h.stop), 0)}</div>`; })() : ""}
   </div>`;
 }
 
 async function openDetail(sym) {
   const h = state.data[state.cat].hits.find((x) => x.symbol === sym);
   const sheet = $("#sheet");
-  const tfLabel = { 15: "15 min", 60: "1 hour", D: "Daily" };
+  const tfLabel = { 15: "15 min", 30: "30 min", 60: "1 hour", D: "Daily" };
   $("#sheet-content").innerHTML = `
     <div class="row"><h2>${esc(h.ticker)}</h2><span class="px">₹${fmt(h.price)}</span></div>
     <span class="tag" style="--c:var(--${h.kind === "demand" ? "green" : "red"});--cbg:var(--${h.kind === "demand" ? "green" : "red"}-bg)">${STATUS_LABEL[h.status]} ${h.kind.toUpperCase()} ZONE · ${h.pattern}</span>
@@ -141,7 +144,7 @@ async function openDetail(sym) {
       <div><span>Entry</span><b>${fmt(h.entry)}</b></div>
       <div><span>Stop-loss</span><b>${fmt(h.stop)}</b></div>
       <div><span>Target</span><b>${fmt(h.target)}</b></div>
-      <div><span>Risk:Reward</span><b>${h.rr ?? "–"}</b></div>
+      <div><span>Risk:Reward (gross / after costs)</span><b>${h.rr ?? "–"} / ${h.net_rr ?? "–"}</b></div>
       <div><span>Score</span><b>${h.score}/100</b></div>
       <div><span>Tests</span><b>${h.tests}</b></div>
       <div><span>Leg strength</span><b>${h.leg_strength}× ATR</b></div>
@@ -177,6 +180,17 @@ function drawChart(cv, data, hit, tfLabel) {
   const pad = (hi - lo) * 0.04; lo -= pad; hi += pad;
   const y = (p) => padT + (hi - p) / (hi - lo) * (H - padT - padB);
   const step = plotW / C.length, x = (i) => 6 + i * step + step / 2;
+
+  // parent zones (weekly for the Weekly tab, daily for Intraday): full-width dashed bands behind the zones
+  const pLabel = { W: "W", D: "Daily" }[data.parent_tf] || "";
+  for (const z of (data.parent_zones || []).filter((z) => z.bottom < hi && z.top > lo)) {
+    const c = z.kind === "demand" ? "46,189,133" : "240,97,109";
+    const yt = y(Math.min(z.top, hi)), yb = y(Math.max(z.bottom, lo));
+    g.fillStyle = `rgba(${c},0.06)`; g.fillRect(6, yt, plotW, yb - yt);
+    g.setLineDash([5, 4]); g.strokeStyle = `rgba(${c},0.7)`; g.lineWidth = 1;
+    g.strokeRect(6, yt, plotW, yb - yt); g.setLineDash([]);
+    g.fillStyle = `rgba(${c},0.9)`; g.font = "10px system-ui"; g.fillText(`${pLabel} ${z.kind}`, 9, yt + 11);
+  }
 
   for (const z of near) {
     const isHit = Math.abs(z.top - hit.zone_top) < 1e-6 * z.top + 0.01;

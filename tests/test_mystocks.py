@@ -25,8 +25,10 @@ def test_zone_map_nearest_zones_on_correct_side():
             assert abs(m["demand"]["distance_pct"]) == min(abs(z["distance_pct"]) for z in dem)
 
 
-def test_zone_map_includes_zones_behind_scan_setups():
+def test_zone_map_includes_zones_behind_scan_setups(monkeypatch):
     """Every actionable setup the scan finds must show up as that side's zone in the map."""
+    import scanner.scan as sc
+    monkeypatch.setitem(sc.SETTINGS, "parent_zone_mode", "off")    # demo data has too few nested setups
     d = DemoData(days=300)
     seen = 0
     for sym in ["NSE:INFY", "NSE:TCS", "NSE:SBIN", "NSE:HAL", "NSE:RELIANCE", "NSE:IRFC", "NSE:ITC", "NSE:LT"]:
