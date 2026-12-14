@@ -2,7 +2,8 @@ name: Zone scanner
 
 on:
   schedule:
-    - cron: "*/15 4-9 * * 1-5"   # every 15 min, 09:30-15:15 IST, Mon-Fri (times are UTC)
+    - cron: "45,50,55 3 * * 1-5"  # 09:15-09:25 IST (times are UTC)
+    - cron: "*/5 4-9 * * 1-5"    # every 5 min, 09:30-15:25 IST, Mon-Fri (backup: ticker.yml starts these reliably)
     - cron: "35 10 * * 1-5"      # 16:05 IST, after the close (final daily/weekly scan)
   workflow_dispatch:              # "Run workflow" button in the Actions tab
   push:
@@ -16,7 +17,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false      # never kill a deploy half-way; a newer queued run replaces an older queued one
 
 jobs:
   scan:

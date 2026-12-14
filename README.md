@@ -19,11 +19,11 @@ This repo has two parts:
 
 **Free, no server, no broker account, no API key.** Prices come from Yahoo Finance via the
 open-source [`yfinance`](https://github.com/ranaroussi/yfinance) library. A free **GitHub Actions**
-job runs the scan every 15 minutes during market hours and publishes the results and the app to
+job runs the scan every 5 minutes during market hours and publishes the results and the app to
 free **GitHub Pages**. You open that page on your phone and add it to your home screen.
 
 ```
-GitHub Actions (every 15 min)  ──▶  Yahoo Finance (free)  ──▶  zone scan  ──▶  GitHub Pages  ──▶  📱 your phone
+GitHub Actions (every 5 min)  ──▶  Yahoo Finance (free)  ──▶  zone scan  ──▶  GitHub Pages  ──▶  📱 your phone
 ```
 
 Stocks are highlighted by category:
@@ -110,7 +110,10 @@ All the thresholds are in `ZoneParams` and `CATEGORIES` (`scanner/scan.py`), so 
    * **Android (Chrome):** menu ⋮ → *Add to Home screen*
    * **iPhone (Safari):** Share → *Add to Home Screen*
 
-After that it updates by itself every 15 minutes, 09:30–15:15 IST, plus once at 16:05 after the close.
+After that it updates by itself every 5 minutes, 09:15–15:30 IST, plus once at 16:05 after the close. The app reloads
+the results every 5 minutes while it is open. GitHub's own schedule is best-effort (runs can be late or skipped), so
+a second workflow, `ticker.yml`, starts at 09:10 IST and itself starts the scan every 5 minutes until 15:35;
+backup start times take over if one is skipped. Schedules run only from the default branch (`master`).
 Public repos get GitHub Actions minutes free.
 
 **Your own stock list:** copy `scanner/watchlist.example.txt` to `scanner/watchlist.txt`, edit it and push.
@@ -129,8 +132,8 @@ For each of your stocks, My 20 shows the nearest **demand zone below** and **sup
 ### Good to know
 
 * **Delays:** Yahoo data for NSE can lag the live market by a few minutes, and GitHub can start scheduled
-  runs 5–20 minutes late at busy times. The app shows **"Delayed"** when results are older than
-  40 minutes during market hours. That's fine for Weekly and BTST (check BTST after 2:45 PM). For fast
+  runs late at busy times (the ticker workflow keeps it close to every 5 minutes). The app shows **"Delayed"**
+  when results are older than 15 minutes during market hours. That's fine for Weekly and BTST (check BTST after 2:45 PM). For fast
   intraday entries, confirm on your broker's live chart.
 * **Unofficial API:** Yahoo's endpoint is free but unofficial, so it can change or rate-limit. If a whole
   scan fails, nothing is published and the last good results stay up.

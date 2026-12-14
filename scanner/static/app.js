@@ -80,7 +80,7 @@ function render() {
   if (t) {
     const sameDay = t.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) === new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" });
     const opts = { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata", ...(sameDay ? {} : { day: "numeric", month: "short" }) };
-    const stale = marketOpen() && Date.now() - t.getTime() > 40 * 60000;
+    const stale = marketOpen() && Date.now() - t.getTime() > 15 * 60000;
     $("#updated").innerHTML = `${stale ? '<span style="color:var(--amber)">Delayed · </span>' : ""}Updated ${t.toLocaleString("en-IN", opts)}`;
   }
 

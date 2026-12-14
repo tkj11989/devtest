@@ -11,7 +11,7 @@ marked **[PR #10]**. Rules that exist **only in the backtest scripts** are liste
 |---|---|
 | Price data | Yahoo Finance via `yfinance` (free, can lag a few minutes) |
 | Timeframes | 15‑min (last ~60 days), 60‑min (~2 years), daily (~2–5 years) |
-| Refresh | GitHub Actions every 15 min, 09:30–15:15 IST, plus 16:05 after the close |
+| Refresh | every 5 min, 09:15–15:30 IST (`ticker.yml` starts the scan; `scanner.yml` cron as backup), plus 16:05 after the close; the app reloads every 5 min |
 | Candles used | Only **closed** candles build zones. The forming candle only gives the current price |
 | NSE data | Option chain and FII/DII are **blocked** by NSE from GitHub's servers (HTTP 403). Delivery % (NSE archives) works |
 | Stale warning | App shows "Delayed" if results are older than 40 min during market hours |
