@@ -25,6 +25,11 @@ CATEGORIES = {
                # and the NIFTY + BANKNIFTY gate is off (pullbacks into weekly demand happen while the indices are weak)
                "settings": {"require_htf_trend": False, "regime_mode": "off"},
                "hint": "Daily zones inside weekly zones, 20-day VWAP (swing 1-2 weeks)"},
+    "monthly": {"label": "Monthly", "tf": "M", "htf": "M", "sides": ("demand", "supply"),
+                "approach_atr": 0.5, "vwap": "rolling", "target_cap": None, "target_cap_tf_atr": 3.0, "all_stocks": True,
+                # long-horizon positional list: no trend / index filters (same as Weekly)
+                "settings": {"require_htf_trend": False, "regime_mode": "off"},
+                "hint": "Monthly zones, all stocks (positional; supply = avoid / exit longs)"},
 }
 STATUS_ORDER = {"in_zone": 0, "bouncing": 1, "approaching": 2}
 MAX_PRIOR_TESTS = 1      # trade only fresh zones (0) or zones tested once before (1)
@@ -215,7 +220,7 @@ def daily_zones(daily: pd.DataFrame, params: ZoneParams | None = None) -> list[Z
 
 
 PARENT_NAME = {"W": "weekly", "D": "daily"}
-TF_NAME = {15: "15m", 30: "30m", 60: "1h", "D": "Daily", "W": "Weekly"}
+TF_NAME = {15: "15m", 30: "30m", 60: "1h", "D": "Daily", "W": "Weekly", "M": "Monthly"}
 ACTION_RANK = {"BUY": 0, "SELL": 0, "SETUP_READY": 1, "WATCH": 2, "SKIP_REGIME": 3, "SKIP_FEE_DRAG": 4, "NO_TRADE": 5}
 
 
@@ -281,11 +286,13 @@ def _analyse_tf(data, symbol: str, category: str, cfg: dict, st_: dict, tf, para
         return [], None
     price = float(raw["close"].iloc[-1])
     daily = completed(daily_raw, "D", now)
-    htf = weekly(daily) if cfg["htf"] == "W" else daily
-    htf_trend = trend(htf, 10 if cfg["htf"] == "W" else 20)
+    htf = weekly(daily) if cfg["htf"] == "W" else df if cfg["htf"] == "M" else daily
+    htf_trend = trend(htf, 10 if cfg["htf"] in ("W", "M") else 20)
     a = float(atr(df).iloc[-1])
     daily_atr = float(atr(daily).iloc[-1]) if len(daily) > 15 else None
-    max_move = cfg["target_cap"] * daily_atr if daily_atr else None   # realistic move for this horizon
+    max_move = cfg["target_cap"] * daily_atr if daily_atr and cfg["target_cap"] else None   # realistic move for this horizon
+    if cfg.get("target_cap_tf_atr"):
+        max_move = cfg["target_cap_tf_atr"] * a          # Monthly: at most 3 monthly ATRs
     vw_series = session_vwap(raw) if cfg["vwap"] == "session" else rolling_vwap(daily_raw, 20)
     vw = float(vw_series.iloc[-1]) if len(vw_series) and pd.notna(vw_series.iloc[-1]) else None
     zones = detect_zones(df, params)
@@ -492,6 +499,7 @@ class Scanner:
         hits.sort(key=lambda x: (STATUS_ORDER[x["status"]], -x["score"]))
         self.last_errors[category] = len(errors)
         res = {"category": category, **{k: CATEGORIES[category][k] for k in ("label", "hint")},
+               "all_stocks": CATEGORIES[category].get("all_stocks", False),
                "updated_at": self.data.now().isoformat(timespec="seconds"),
                "scanned": len(self.universe), "hits": hits, "errors": errors[:20]}
         return res

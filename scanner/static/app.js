@@ -1,5 +1,6 @@
 const $ = (s) => document.querySelector(s);
-const TABS = ["mine", "intraday", "btst", "weekly"];
+const TABS = ["mine", "intraday", "btst", "weekly", "monthly"];
+const ALL_STOCKS = new Set(["monthly"]);   // tabs that list every scanned stock, not only My 20
 const state = { cat: TABS.includes(localStorage.cat) ? localStorage.cat : "mine", side: "all", status: null, flags: new Set(), q: "", data: {}, meta: null };
 const SECTIONS = [          // zone trades grouped by what to do now
   ["now", "Confirmed · candle closed back out of the zone", "green"],
@@ -32,8 +33,8 @@ function marketOpen() {
 async function load() {
   $("#refresh").classList.add("spin");
   try {
-    const cats = ["intraday", "btst", "weekly"];
-    const [meta, ...res] = await Promise.all([getJSON("data/meta.json"), ...cats.map((c) => getJSON(`data/${c}.json`))]);
+    const cats = ["intraday", "btst", "weekly", "monthly"];
+    const [meta, ...res] = await Promise.all([getJSON("data/meta.json"), ...cats.map((c) => getJSON(`data/${c}.json`).catch(() => null))]);
     state.meta = meta;
     try {
       const hist = await getJSON("data/momentum_history.json").catch(() => null);
@@ -58,8 +59,9 @@ async function load() {
 function render() {
   const d = state.data[state.cat];
   const watch = new Set(window.Watch.list());
-  const mineHits = (c) => (state.data[c]?.hits || []).filter((h) => watch.has(h.symbol));
-  for (const c of ["intraday", "btst", "weekly"]) {
+  const mineHits = (c) => (state.data[c]?.hits || []).filter((h) => ALL_STOCKS.has(c) || watch.has(h.symbol));
+  const allTab = ALL_STOCKS.has(state.cat);
+  for (const c of ["intraday", "btst", "weekly", "monthly"]) {
     const n = mineHits(c).filter((h) => GROUP(h) === "now").length;     // trades at a zone right now
     $(`#n-${c}`).textContent = n ? n : "";
   }
@@ -71,11 +73,11 @@ function render() {
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.cat === state.cat));
   const tabs = $(".tabs"), act = $(".tabs button.active");    // keep the active tab visible when the row scrolls
   if (act && (act.offsetLeft + act.offsetWidth > tabs.scrollLeft + tabs.clientWidth || act.offsetLeft < tabs.scrollLeft)) tabs.scrollLeft = act.offsetLeft - 14;
-  $(".controls").classList.toggle("hidden", state.cat === "mine" || (state.cat === "btst" && btstValidated) || !watch.size);
+  $(".controls").classList.toggle("hidden", state.cat === "mine" || (state.cat === "btst" && btstValidated) || (!watch.size && !allTab));
   if (state.cat === "mine") return window.MyStocks.render();
   if (state.cat === "btst" && btstValidated) return window.Btst.render();
   if (!d) return;
-  $("#hint").textContent = `${d.hint} · your ${watch.size} stocks`;
+  $("#hint").textContent = allTab ? `${d.hint} · all ${d.scanned} stocks` : `${d.hint} · your ${watch.size} stocks`;
   const t = d.updated_at ? new Date(d.updated_at) : null;
   if (t) {
     const sameDay = t.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) === new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" });
@@ -92,7 +94,7 @@ function render() {
 
   const momentum = state.cat === "intraday"
     ? `<div class="section"><span class="dot" style="background:var(--muted)"></span>Also: first‑hour momentum rule (not zone based)</div>` + window.Momentum.panel() : "";
-  if (!watch.size) {
+  if (!watch.size && !allTab) {
     $("#list").innerHTML = `<div class="empty">Add up to ${window.Watch.MAX} stocks in <b>My 20</b>. Every tab shows only your stocks.</div>`;
     return;
   }
@@ -103,9 +105,11 @@ function render() {
     html += `<div class="section"><span class="dot" style="background:var(--${color})"></span>${title}<span class="count">${group.length}</span></div>`;
     html += group.map(card).join("");
   }
-  const errs = (d.errors || []).filter((e) => watch.has(e.split(":").slice(0, 2).join(":")));
-  if (errs.length) html += `<div class="empty">${errs.length} of your stocks failed to load: ${esc(errs.slice(0, 3).join("; "))}</div>`;
-  $("#list").innerHTML = (html || `<div class="empty">No trade: none of your ${watch.size} stocks is at or near a fresh / once‑tested zone (base ≤ 2 candles) right now.</div>`) + momentum;
+  const errs = (d.errors || []).filter((e) => allTab || watch.has(e.split(":").slice(0, 2).join(":")));
+  if (errs.length) html += `<div class="empty">${errs.length} ${allTab ? "" : "of your "}stocks failed to load: ${esc(errs.slice(0, 3).join("; "))}</div>`;
+  const none = allTab ? `None of the ${d.scanned} stocks is at or near a fresh / once‑tested monthly zone right now.`
+    : `No trade: none of your ${watch.size} stocks is at or near a fresh / once‑tested zone (base ≤ 2 candles) right now.`;
+  $("#list").innerHTML = (html || `<div class="empty">${none}</div>`) + momentum;
   document.querySelectorAll(".card[data-sym]").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.sym)));
   window.Momentum.bind();
 }
@@ -133,7 +137,7 @@ function card(h) {
 async function openDetail(sym) {
   const h = state.data[state.cat].hits.find((x) => x.symbol === sym);
   const sheet = $("#sheet");
-  const tfLabel = { 15: "15 min", 30: "30 min", 60: "1 hour", D: "Daily" };
+  const tfLabel = { 15: "15 min", 30: "30 min", 60: "1 hour", D: "Daily", M: "Monthly" };
   $("#sheet-content").innerHTML = `
     <div class="row"><h2>${esc(h.ticker)}</h2><span class="px">₹${fmt(h.price)}</span></div>
     <span class="tag" style="--c:var(--${h.kind === "demand" ? "green" : "red"});--cbg:var(--${h.kind === "demand" ? "green" : "red"}-bg)">${STATUS_LABEL[h.status]} ${h.kind.toUpperCase()} ZONE · ${h.pattern}</span>
@@ -213,7 +217,7 @@ function drawChart(cv, data, hit, tfLabel) {
   if (data.vwap && data.vwap.some((v) => v != null)) {
     g.strokeStyle = col("--amber"); g.lineWidth = 1.5; g.beginPath(); let started = false;
     data.vwap.forEach((v, i) => {
-      const newDay = i > 0 && data.tf !== "D" && C[i][0].slice(0, 10) !== C[i - 1][0].slice(0, 10);
+      const newDay = i > 0 && !["D", "M"].includes(data.tf) && C[i][0].slice(0, 10) !== C[i - 1][0].slice(0, 10);
       if (v == null || v < lo || v > hi || newDay) started = false;
       if (v == null || v < lo || v > hi) return;
       started ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)); started = true;
@@ -233,7 +237,7 @@ function drawChart(cv, data, hit, tfLabel) {
   g.fillStyle = "#fff"; g.fillText(fmt(data.price, data.price > 1000 ? 0 : 1), W - padR + 4, y(data.price) + 4);
   g.fillStyle = col("--muted"); g.fillText(`${tfLabel} · ${C.length} candles`, 8, H - 4);
   if (data.vwap && data.vwap.some((v) => v != null)) {
-    g.fillStyle = col("--amber"); g.fillText(data.tf === "D" ? "— 20-day VWAP" : "— VWAP", 8, 22);
+    g.fillStyle = col("--amber"); g.fillText(["D", "M"].includes(data.tf) ? "— 20-day VWAP" : "— VWAP", 8, 22);
   }
 }
 

@@ -4,7 +4,7 @@
   const $ = (s) => document.querySelector(s);
   const fmt = (n, d = 2) => (n == null ? "–" : Number(n).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const TF = [["intraday", "Intraday", "1h/30m/15m"], ["btst", "BTST", "60m"], ["weekly", "Weekly", "Daily"]];
+  const TF = [["intraday", "Intraday", "1h/30m/15m"], ["btst", "BTST", "60m"], ["weekly", "Weekly", "Daily"], ["monthly", "Monthly", "Monthly"]];
   const ST = { in_zone: "IN ZONE", bouncing: "REACTING", approaching: "NEAR" };
   const S = { index: null, files: {}, tf: "intraday", sort: localStorage.pickSort || "vol" };
   const MAX = 20;
