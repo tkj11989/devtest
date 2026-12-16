@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 IST = ZoneInfo("Asia/Kolkata")
-SPAN_DAYS = {15: 20, 30: 20, 60: 70, "D": 420}         # history used by the demo provider
+SPAN_DAYS = {15: 20, 30: 20, 60: 70, "D": 420, "M": 420}         # history used by the demo provider
 
 
 def now_ist() -> datetime:
@@ -20,8 +20,8 @@ class YahooData:
     """Free, keyless data from Yahoo Finance via the open-source `yfinance` library.
     Downloads every symbol in one batch request per timeframe."""
 
-    INTERVAL = {15: "15m", 30: "30m", 60: "60m", "D": "1d"}
-    PERIOD = {15: "1mo", 30: "1mo", 60: "3mo", "D": "5y"}      # Yahoo caps 15m history at 60 days; 5y daily = ~260 weekly candles
+    INTERVAL = {15: "15m", 30: "30m", 60: "60m", "D": "1d", "M": "1mo"}
+    PERIOD = {15: "1mo", 30: "1mo", 60: "3mo", "D": "5y", "M": "max"}      # Yahoo caps 15m history at 60 days; 5y daily = ~260 weekly candles
 
     def __init__(self, universe: list[str], download=None):
         self.universe = universe
@@ -70,7 +70,10 @@ def _clean(sub: pd.DataFrame, tf) -> pd.DataFrame:
     idx = pd.DatetimeIndex(df.index)
     idx = idx.tz_localize(IST) if idx.tz is None else idx.tz_convert(IST)
     df.index = idx
-    if tf != "D":
+    if tf == "M":                                    # one bar per month, dated the 1st (drop stray mid-month rows)
+        df.index = df.index.normalize()
+        df = monthly(df)
+    elif tf != "D":
         # keep only bars on the NSE grid (09:15 + k*tf); Yahoo sometimes adds a stray "live" row
         mins = idx.hour * 60 + idx.minute - (9 * 60 + 15)
         df = df[(mins >= 0) & (mins % tf == 0)]
@@ -117,12 +120,35 @@ class DemoData:
         self._cache[symbol] = df
         return df
 
+    def _monthly(self, symbol: str, df: pd.DataFrame) -> pd.DataFrame:
+        """15 years of synthetic monthly candles (the 15-min base is too short), joined to the real recent months."""
+        recent = monthly(df)
+        seed = int(hashlib.md5((symbol + "M").encode()).hexdigest()[:8], 16)
+        rng = np.random.default_rng(seed)
+        n = 180 - len(recent)
+        if n <= 0:
+            return recent
+        rets = rng.standard_t(4, n) * 0.06 + rng.normal(0.008, 0.002)
+        impulses = rng.random(n) < 0.08
+        rets[impulses] += rng.choice([-1, 1], impulses.sum()) * rng.uniform(0.12, 0.25, impulses.sum())
+        close = recent["open"].iloc[0] / np.exp(np.cumsum(rets[::-1]))[::-1] * np.exp(rets)   # ends at the first real open
+        open_ = np.r_[close[0] / np.exp(rets[0]), close[:-1]]
+        wick = np.abs(rng.normal(0, 0.025, (2, n))) * close
+        start = recent.index[0].tz_localize(None).to_period("M") - n
+        idx = pd.period_range(start, periods=n, freq="M").to_timestamp().tz_localize(IST)
+        old = pd.DataFrame({"open": open_, "close": close, "high": np.maximum(open_, close) + wick[0],
+                            "low": np.minimum(open_, close) - wick[1],
+                            "volume": (rng.lognormal(16, 0.4, n) * (1 + 4 * np.abs(rets))).round()}, index=idx)
+        return pd.concat([old, recent])
+
     def candles(self, symbol: str, tf) -> pd.DataFrame:
         df = self._base(symbol)
         if tf == 15:
             return df.iloc[-SPAN_DAYS[15] * 25:]
         agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
-        if tf in (30, 60):
+        if tf == "M":
+            return self._monthly(symbol, df)
+        elif tf in (30, 60):
             out = df.iloc[-SPAN_DAYS[tf] * 25:].resample(f"{tf}min", offset="15min").agg(agg)
         else:
             out = df.groupby(df.index.normalize()).agg(agg)
@@ -134,11 +160,21 @@ def completed(df: pd.DataFrame, tf, now: datetime) -> pd.DataFrame:
     if df.empty:
         return df
     last = df.index[-1]
+    if tf == "M":
+        return df if (now.year, now.month) > (last.year, last.month) else df.iloc[:-1]
     if tf == "D":
         done = now.date() > last.date() or now.time() >= datetime.strptime("15:30", "%H:%M").time()
     else:
         done = last + timedelta(minutes=tf) <= now
     return df if done else df.iloc[:-1]
+
+
+def monthly(df: pd.DataFrame) -> pd.DataFrame:
+    """Calendar-month candles dated the 1st of the month (IST)."""
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+    out = df.groupby(df.index.tz_localize(None).to_period("M")).agg(agg).dropna(subset=["close"])
+    out.index = out.index.to_timestamp().tz_localize(IST)
+    return out
 
 
 def weekly(daily: pd.DataFrame) -> pd.DataFrame:

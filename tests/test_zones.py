@@ -446,3 +446,28 @@ def test_demo_30_minute_candles():
     data = DemoData(days=30)
     m30 = data.candles("NSE:INFY", 30)
     assert str(m30.index[0].time()) == "09:15:00" and (m30.index[1] - m30.index[0]).seconds == 1800
+
+
+def test_monthly_candles_and_completed():
+    from scanner.data import monthly
+    data = DemoData(days=800)
+    d = data.candles("NSE:INFY", "D")
+    m = monthly(d)
+    assert all(t.day == 1 for t in m.index) and m["high"].iloc[-1] == d[d.index >= m.index[-1]]["high"].max()
+    now = data.now()                                                       # 11 Dec: December not finished
+    assert completed(m, "M", now).index[-1].month == 11
+    assert completed(m, "M", now.replace(year=2027, month=1, day=4)).index[-1].month == 12
+
+
+def test_monthly_tab_all_stocks():
+    from scanner.scan import CATEGORIES, Scanner
+    cfg = CATEGORIES["monthly"]
+    assert cfg["tf"] == "M" and cfg["all_stocks"] and cfg["settings"]["regime_mode"] == "off"
+    data = DemoData(days=2600)
+    syms = ["NSE:INFY", "NSE:TCS", "NSE:SBIN", "NSE:HAL", "NSE:RELIANCE", "NSE:ITC", "NSE:LT", "NSE:BEL"]
+    res = Scanner(data, syms).scan("monthly")
+    assert res["all_stocks"] is True and res["scanned"] == len(syms) and not res["errors"]
+    for h in res["hits"]:
+        _, ctx = analyse(data, h["symbol"], "monthly")
+        if h["target"]:                                                    # target capped at 3 monthly ATRs
+            assert abs(h["target"] - h["entry"]) <= 3 * ctx["atr"] + 0.01
