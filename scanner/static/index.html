@@ -32,9 +32,10 @@
   <button role="tab" data-cat="intraday">Intraday <b id="n-intraday"></b></button>
   <button role="tab" data-cat="btst">BTST <b id="n-btst"></b></button>
   <button role="tab" data-cat="weekly">Weekly <b id="n-weekly"></b></button>
-  <button role="tab" data-cat="monthly">Monthly <b id="n-monthly"></b></button>
+  <button role="tab" data-cat="monthly" data-all="1">All stocks <b id="n-monthly"></b></button>
 </nav>
 
+<div id="all-switch" class="seg hidden"><button data-aview="monthly">Monthly</button><button data-aview="weekly_all">Weekly</button><button data-aview="daily_all">Daily</button></div>
 <div id="btst-switch" class="seg hidden"><button data-bview="zones">Zone trades</button><button data-bview="validated">Validated BTST</button></div>
 
 <div class="controls">

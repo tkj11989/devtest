@@ -155,6 +155,8 @@ def _build_stocks(scanner: Scanner, data_dir: Path, demo: bool, pick_list: list[
             src = scanner.data if sym in scanner.universe else extra_data
             full, summ, change = {}, {}, None
             for cat in CATEGORIES:
+                if not CATEGORIES[cat].get("map", True):
+                    continue                    # All-stocks Weekly / Daily lists: not in the My 20 zone maps
                 try:
                     m = zone_map(src, sym, cat, scanner.params)
                 except Exception as e:  # noqa: BLE001

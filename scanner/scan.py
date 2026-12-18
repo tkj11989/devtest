@@ -25,11 +25,21 @@ CATEGORIES = {
                # and the NIFTY + BANKNIFTY gate is off (pullbacks into weekly demand happen while the indices are weak)
                "settings": {"require_htf_trend": False, "regime_mode": "off"},
                "hint": "Daily zones inside weekly zones, 20-day VWAP (swing 1-2 weeks)"},
-    "monthly": {"label": "Monthly", "tf": "M", "htf": "M", "sides": ("demand", "supply"),
+    # "All stocks" tab: plain zones on one timeframe for every scanned stock (same rules for M / W / D)
+    "monthly": {"label": "Monthly", "tf": "M", "htf": "self", "sides": ("demand", "supply"),
                 "approach_atr": 0.5, "vwap": "rolling", "target_cap": None, "target_cap_tf_atr": 3.0, "all_stocks": True,
-                # long-horizon positional list: no trend / index filters (same as Weekly)
-                "settings": {"require_htf_trend": False, "regime_mode": "off"},
+                "settings": {"require_htf_trend": False, "regime_mode": "off"},   # no trend / index filters
                 "hint": "Monthly zones, all stocks (positional; supply = avoid / exit longs)"},
+    "weekly_all": {"label": "Weekly zones", "tf": "W", "htf": "self", "sides": ("demand", "supply"),
+                   "approach_atr": 0.5, "vwap": "rolling", "target_cap": None, "target_cap_tf_atr": 3.0,
+                   "all_stocks": True, "map": False,
+                   "settings": {"require_htf_trend": False, "regime_mode": "off"},
+                   "hint": "Weekly zones, all stocks (swing; supply = avoid / exit longs)"},
+    "daily_all": {"label": "Daily zones", "tf": "D", "htf": "self", "sides": ("demand", "supply"),
+                  "approach_atr": 0.5, "vwap": "rolling", "target_cap": None, "target_cap_tf_atr": 3.0,
+                  "all_stocks": True, "map": False,
+                  "settings": {"require_htf_trend": False, "regime_mode": "off"},
+                  "hint": "Daily zones, all stocks (short swing; supply = avoid / exit longs)"},
 }
 STATUS_ORDER = {"in_zone": 0, "bouncing": 1, "approaching": 2}
 MAX_PRIOR_TESTS = 1      # trade only fresh zones (0) or zones tested once before (1)
@@ -307,8 +317,8 @@ def _analyse_tf(data, symbol: str, category: str, cfg: dict, st_: dict, tf, para
         return [], None
     price = float(raw["close"].iloc[-1])
     daily = completed(daily_raw, "D", now)
-    htf = weekly(daily) if cfg["htf"] == "W" else df if cfg["htf"] == "M" else daily
-    htf_trend = trend(htf, 10 if cfg["htf"] in ("W", "M") else 20)
+    htf = weekly(daily) if cfg["htf"] == "W" else df if cfg["htf"] == "self" else daily
+    htf_trend = trend(htf, 10 if cfg["htf"] in ("W", "self") else 20)
     a = float(atr(df).iloc[-1])
     daily_atr = float(atr(daily).iloc[-1]) if len(daily) > 15 else None
     max_move = cfg["target_cap"] * daily_atr if daily_atr and cfg["target_cap"] else None   # realistic move for this horizon

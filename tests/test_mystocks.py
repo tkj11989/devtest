@@ -67,9 +67,9 @@ def test_build_stocks_writes_index_and_files(tmp_path):
     ix = json.loads((tmp_path / "stocks" / "index.json").read_text())
     assert [s["ticker"] for s in ix["stocks"]] == ["INFY", "TCS", "IRFC"] and ix["errors"] == ["NSE:BAD"]
     for s in ix["stocks"]:
-        assert not s["file"].startswith("/") and set(s["tf"]) == set(CATEGORIES)
+        assert not s["file"].startswith("/") and set(s["tf"]) == {c for c in CATEGORIES if CATEGORIES[c].get("map", True)}
         for t in s["tf"].values():
             for side in ("demand", "supply"):
                 assert t[side] is None or set(t[side]) == {"top", "bottom", "status", "distance_pct", "tests"}
         full = json.loads((tmp_path.parent / tmp_path.name / s["file"].replace("data/", "")).read_text())
-        assert set(full["tf"]) == set(CATEGORIES) and all(v["chart"]["candles"] for v in full["tf"].values())
+        assert set(full["tf"]) == {c for c in CATEGORIES if CATEGORIES[c].get("map", True)} and all(v["chart"]["candles"] for v in full["tf"].values())

@@ -56,6 +56,8 @@ class YahooData:
         self._loaded.add(tf)
 
     def candles(self, symbol: str, tf) -> pd.DataFrame:
+        if tf == "W":                                # weekly candles built from the daily history (Mon-Fri)
+            return weekly(self.candles(symbol, "D"))
         if tf == 30:                                 # Yahoo's 30m bars start at 09:00 / 09:30 (clock half-hours);
             if (symbol, 30) not in self._cache:      # NSE charts use 09:15, 09:45, ... so build them from 15m
                 try:
@@ -152,6 +154,8 @@ class DemoData:
         return pd.concat([old, recent])
 
     def candles(self, symbol: str, tf) -> pd.DataFrame:
+        if tf == "W":
+            return weekly(self.candles(symbol, "D"))
         df = self._base(symbol)
         if tf == 15:
             return df.iloc[-SPAN_DAYS[15] * 25:]
@@ -172,6 +176,9 @@ def completed(df: pd.DataFrame, tf, now: datetime) -> pd.DataFrame:
     last = df.index[-1]
     if tf == "M":
         return df if (now.year, now.month) > (last.year, last.month) else df.iloc[:-1]
+    if tf == "W":                                    # weekly candles are labelled with their Friday
+        done = now.date() > last.date() or (now.date() == last.date() and now.time() >= datetime.strptime("15:30", "%H:%M").time())
+        return df if done else df.iloc[:-1]
     if tf == "D":
         done = now.date() > last.date() or now.time() >= datetime.strptime("15:30", "%H:%M").time()
     else:

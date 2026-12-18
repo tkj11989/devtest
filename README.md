@@ -39,7 +39,7 @@ Stocks are highlighted by category:
 | **Intraday** | daily first, then 1 h / 30 min / 15 min inside it | daily EMA20 | both sides; **only zones inside a daily zone of the same kind; one best zone per stock**; today's VWAP; target capped at 1× daily ATR |
 | **BTST** | 60 min (about 3 months) | daily EMA20 | demand only, close in top 40% of day's range **and not below today's VWAP**; target capped at 1.5× daily ATR. Check after 2:45 PM |
 | **Weekly** | weekly first, then daily inside it (about 5 years) | none (the weekly zone sets the direction) | both sides; **only daily zones that sit inside a weekly zone of the same kind**; 20-day VWAP; target capped at 4× daily ATR (swing of 1–2 weeks) |
-| **Monthly** | monthly (full Yahoo history, up to ~30 years) | none | both sides; **all scanned stocks (~165), not only My 20**; target capped at 3× monthly ATR; supply = avoid / exit longs |
+| **All stocks** | monthly (full history), weekly (~5 years) or daily (~5 years), switch at the top | none | both sides; **all scanned stocks (~165), not only My 20**; target capped at 3× monthly ATR; supply = avoid / exit longs |
 
 **Intraday tab, top-down:** the app first marks the **daily** demand / supply zones, then finds zones on the
 **1 hour, 30 min and 15 min** charts and keeps only those fully inside a daily zone of the same kind. Of those it shows
@@ -47,7 +47,8 @@ only the **highest-probability zone per stock**: a tradable setup first, then th
 each other timeframe that has a zone in the same area ("Also a zone on 15m"), then the nearest. The chart opens on the
 winning timeframe with the daily zones as dashed bands.
 
-**Monthly tab (all stocks):** demand / supply zones on monthly candles for every stock the server scans (the main list
+**All stocks tab (Monthly / Weekly / Daily):** a switch at the top picks the timeframe. Weekly candles are built
+from the daily history (Monday–Friday). Demand / supply zones on monthly (or weekly, or daily) candles for every stock the server scans (the main list
 plus `scanner/my_stocks.txt`, about 165), not only your 20. Same zone and trade rules, no trend or index filter.
 It is a positional list: price at a monthly demand zone is a long-term buy area, at a monthly supply zone an area to
 avoid or take profit. The current month's candle is left out until the month closes.

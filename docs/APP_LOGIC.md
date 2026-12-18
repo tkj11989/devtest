@@ -139,11 +139,13 @@ inside the zone in the last 3 candles), Day vol ≥ 1.5×, Strong close (BTST).
 | **Intraday** | daily → 1 h / 30 m / 15 m | daily EMA20 | demand + supply | 1.0 ATR | 1 × daily ATR | today's VWAP; zone inside a daily zone; best zone per stock |
 | **BTST** | 60‑min | daily EMA20 | demand only | 0.6 ATR | 1.5 × daily ATR | close in top 40% of the day's range **and** not below today's VWAP; check after 2:45 PM |
 | **Weekly** | weekly → daily | none (the weekly zone sets the direction) | demand + supply | 1.0 ATR | 4 × daily ATR | 20‑day VWAP; daily zone must sit inside a weekly zone |
-| **Monthly** | monthly | none | demand + supply | 0.5 monthly ATR | 3 × monthly ATR | **all ~165 scanned stocks**, not only My 20; no index gate |
+| **All stocks: Monthly / Weekly / Daily** | monthly / weekly / daily | none | demand + supply | 0.5 ATR of that timeframe | 3 × ATR of that timeframe | **all ~165 scanned stocks**, not only My 20; no index gate |
 
 Trend = close above EMA **and** EMA rising over the last 5 candles → up (mirror → down), else neutral.
 
-**Monthly tab** **[new]:** monthly candles from Yahoo (`interval=1mo`, full history; the month in progress is left
+**All stocks tab (Monthly / Weekly / Daily)** **[new]:** the same rules on three timeframes, switch at the top.
+Weekly candles are built from daily data (labelled Friday; the week in progress is left out, but its wicks can
+break a zone). Monthly details: monthly candles from Yahoo (`interval=1mo`, full history; the month in progress is left
 out). Zone rules as section 3; trade rules as section 4 without the trend filter and index gate. Lists every scanned
 stock. Not backtested yet (a monthly test needs decades of data per trade signal).
 
