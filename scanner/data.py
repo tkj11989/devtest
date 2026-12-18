@@ -56,6 +56,16 @@ class YahooData:
         self._loaded.add(tf)
 
     def candles(self, symbol: str, tf) -> pd.DataFrame:
+        if tf == 30:                                 # Yahoo's 30m bars start at 09:00 / 09:30 (clock half-hours);
+            if (symbol, 30) not in self._cache:      # NSE charts use 09:15, 09:45, ... so build them from 15m
+                try:
+                    self._cache[(symbol, 30)] = resample_intraday(self.candles(symbol, 15), 30)
+                except LookupError:
+                    self._cache[(symbol, 30)] = pd.DataFrame()
+            df = self._cache[(symbol, 30)]
+            if df.empty:
+                raise LookupError("no 30 data from Yahoo (check the symbol)")
+            return df
         if tf not in self._loaded:
             self._fetch(tf)
         df = self._cache.get((symbol, tf))
@@ -167,6 +177,12 @@ def completed(df: pd.DataFrame, tf, now: datetime) -> pd.DataFrame:
     else:
         done = last + timedelta(minutes=tf) <= now
     return df if done else df.iloc[:-1]
+
+
+def resample_intraday(df: pd.DataFrame, minutes: int) -> pd.DataFrame:
+    """Combine 15-min NSE candles into `minutes` candles on the 09:15 grid (09:15, 09:45, ...)."""
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+    return df.resample(f"{minutes}min", origin="start_day", offset="15min").agg(agg).dropna(subset=["close"])
 
 
 def monthly(df: pd.DataFrame) -> pd.DataFrame:

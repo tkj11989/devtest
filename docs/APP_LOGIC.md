@@ -45,7 +45,10 @@ Demand is described below. **Supply is the exact mirror** (red candles, previous
 * A run of **1–5 consecutive green candles, each strong** (body ≥ 60%), with **clear displacement**: at least one
   **explosive** candle (range ≥ 1.2 ATR) **or** a move of **≥ 1.5 ATR** from the first candle's open to the last close.
 * Must close above the base's high.
-* *(master today: one explosive candle only.)*
+* **Pause candles inside the rally** **[new]:** up to 2 small candles (body < 60%) may sit inside the run if they close
+  above the base's high. The zone stays where the rally **started**; a pause inside a rally is never its own zone.
+  The candle that cuts the previous high must be a strong green candle. (Example: EXIDEIND monthly 2026, rally from
+  the March low 287 with pauses in May–June, high cut in July → zone 287.00–315.35, not 333.50–390.45.)
 
 **Step 3. Previous high must be cut** **[PR #10]**
 * A leg‑out candle must **close above the previous swing high**. A wick crossing it is not enough.
@@ -65,7 +68,7 @@ Demand is described below. **Supply is the exact mirror** (red candles, previous
 
 **Step 6. Life of a zone**
 * Each time price comes back into the zone counts as one **test**.
-* A **close below the distal line breaks** the zone; it is removed.
+* **Any wick below the distal line breaks** the zone (above it for supply); it is removed. **[new]**
 * Overlapping zones of the same kind: the most recent one is kept.
 * **Fresh / tested once** **[PR #10]**: only zones with **0 or 1 earlier test** are used for trades and shown in My 20.
   A touch in the last 3 candles is the visit being traded now and does not count against the zone.
