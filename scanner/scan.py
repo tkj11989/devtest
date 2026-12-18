@@ -206,12 +206,25 @@ def _day_stats(daily_raw: pd.DataFrame) -> dict:
     }
 
 
+def drop_breached(zones: list[Zone], bars: pd.DataFrame) -> list[Zone]:
+    """Remove zones that candles after the zone scan (the candle still forming) have wicked through:
+    below the distal line for demand, above it for supply."""
+    if bars is None or not len(bars):
+        return zones
+    lo, hi = float(bars["low"].min()), float(bars["high"].max())
+    return [z for z in zones if not ((z.kind == "demand" and lo < z.distal) or (z.kind == "supply" and hi > z.distal))]
+
+
 def weekly_zones(daily: pd.DataFrame, now, params: ZoneParams | None = None) -> list[Zone]:
-    """Demand / supply zones on completed weekly candles (the week still in progress is left out)."""
+    """Demand / supply zones on completed weekly candles (the week still in progress is left out,
+    but its days can still break a zone)."""
     wk = weekly(daily)
     if len(wk) and len(daily) and daily.index[-1].date() < wk.index[-1].date():
         wk = wk.iloc[:-1]                      # this week's Friday has not closed yet
-    return detect_zones(wk, params) if len(wk) >= 30 else []
+    if len(wk) < 30:
+        return []
+    this_week = daily[daily.index.normalize() > wk.index[-1].normalize()]
+    return drop_breached(detect_zones(wk, params), this_week)
 
 
 def daily_zones(daily: pd.DataFrame, params: ZoneParams | None = None) -> list[Zone]:
@@ -303,7 +316,7 @@ def _analyse_tf(data, symbol: str, category: str, cfg: dict, st_: dict, tf, para
         max_move = cfg["target_cap_tf_atr"] * a          # Monthly: at most 3 monthly ATRs
     vw_series = session_vwap(raw) if cfg["vwap"] == "session" else rolling_vwap(daily_raw, 20)
     vw = float(vw_series.iloc[-1]) if len(vw_series) and pd.notna(vw_series.iloc[-1]) else None
-    zones = detect_zones(df, params)
+    zones = drop_breached(detect_zones(df, params), raw[raw.index > df.index[-1]])   # forming candle can break too
     parents: list[Zone] = []
     pmode = st_["parent_zone_mode"] if cfg.get("parent") else "off"
     parent_of: dict[int, Zone] = {}
@@ -311,6 +324,7 @@ def _analyse_tf(data, symbol: str, category: str, cfg: dict, st_: dict, tf, para
     if pmode != "off":
         if "parents" not in shared:                           # 1) mark the higher-timeframe demand / supply zones
             shared["parents"] = weekly_zones(daily, now, params) if ptf == "W" else daily_zones(daily, params)
+            shared["parents"] = drop_breached(shared["parents"], daily_raw[daily_raw.index > daily.index[-1]])
         parents = shared["parents"]
         for z in zones:                                       # 2) lower-timeframe zones inside them
             pz = parent_zone(z, parents, pmode)

@@ -69,6 +69,10 @@ Demand is described below. **Supply is the exact mirror** (red candles, previous
 **Step 6. Life of a zone**
 * Each time price comes back into the zone counts as one **test**.
 * **Any wick below the distal line breaks** the zone (above it for supply); it is removed. **[new]**
+  This includes the candle **still forming** (today's day, this week, this month, the current 15 min): zones are
+  built from closed candles, but a live wick through the zone removes it straight away. So a demand zone is always
+  below the current price (or price is inside it) and a supply zone always above. (Example: DRREDDY monthly supply
+  1303.5–1414.9 is removed by December 2026's high of 1452.3.)
 * Overlapping zones of the same kind: the most recent one is kept.
 * **Fresh / tested once** **[PR #10]**: only zones with **0 or 1 earlier test** are used for trades and shown in My 20.
   A touch in the last 3 candles is the visit being traded now and does not count against the zone.
