@@ -471,3 +471,46 @@ def test_monthly_tab_all_stocks():
         _, ctx = analyse(data, h["symbol"], "monthly")
         if h["target"]:                                                    # target capped at 3 monthly ATRs
             assert abs(h["target"] - h["entry"]) <= 3 * ctx["atr"] + 0.01
+
+
+def test_zone_at_rally_start_with_pause_candles():
+    """Rally from the base, two small pause candles, then a strong candle closes above the swing high:
+    the zone is the base where the rally started, not the pause (EXIDEIND monthly 2026 case)."""
+    leg = [(97.4, 99.0, 97.3, 98.9, 3000),               # strong green, not past 100.5
+           (98.9, 99.6, 98.5, 99.1), (99.1, 99.5, 98.7, 98.95),   # pause candles, close above the base high 97.8
+           (98.95, 101.2, 98.9, 101.0, 2500)]            # strong green closes above 100.5
+    z = _dbr_leg(leg)
+    assert len(z) == 1 and z[0].distal == pytest.approx(96.8) and z[0].proximal == pytest.approx(97.4)
+    assert z[0].leg_count == 4
+
+
+def test_pause_that_gives_back_the_base_ends_the_rally():
+    leg = [(97.4, 99.0, 97.3, 98.9, 3000), (98.9, 99.0, 97.0, 97.5),   # pause closes back below base high 97.8
+           (97.5, 101.2, 97.4, 101.0, 2500)]
+    assert all(z.distal != pytest.approx(96.8) for z in _dbr_leg(leg))
+
+
+def test_wick_through_far_edge_breaks_zone():
+    rows = noise(30) + [(100, 100.2, 97.0, 97.2), (97.2, 97.8, 96.8, 97.4)] + _run(4)
+    ok = rows + noise(6, 103) + [(103, 103.2, 97.0, 98.0)]           # dips to 97.0: above distal 96.8
+    hit = rows + noise(6, 103) + [(103, 103.2, 96.7, 98.0)]          # wick to 96.7 < 96.8, close above
+    assert [z for z in detect_zones(bars(ok)) if z.kind == "demand" and z.distal == pytest.approx(96.8)]
+    assert not [z for z in detect_zones(bars(hit)) if z.kind == "demand" and z.distal == pytest.approx(96.8)]
+
+
+def test_yahoo_30_minute_built_from_15_minute_on_nse_grid():
+    calls = []
+    y = YahooData(["NSE:INFY"], download=fake_yahoo(calls))
+    m30 = y.candles("NSE:INFY", 30)
+    assert [c[1] for c in calls] == ["15m"]                          # no separate (clock-aligned) 30m download
+    assert [t.strftime("%H:%M") for t in m30.index[:3]] == ["09:15", "09:45", "10:15"]
+
+
+def test_missing_child_timeframe_does_not_hide_the_others():
+    class Partial(DemoData):
+        def candles(self, symbol, tf):
+            if tf == 30:
+                raise LookupError("no 30 data")
+            return super().candles(symbol, tf)
+    hits, ctx = analyse(Partial(days=300), "NSE:INFY", "intraday")
+    assert ctx is not None and ctx["tf"] in (60, 15)

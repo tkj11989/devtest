@@ -37,6 +37,7 @@ class ZoneParams:
     max_tests: int = 2              # drop zones price has returned to more than this many times
     min_leg_volume: float = 1.2     # leg-out volume >= 1.2 x avg of prior 20 candles (0 = off)
     max_leg: int = 5                # a run of strong candles may take up to this many candles to break structure
+    max_pause: int = 2              # small pause candles allowed inside the rally (they must hold above the base)
     swing_lookback: int = 100       # how far back to look for the previous swing high / low
     swing_strength: int = 2         # swing high = highest of 2 candles each side (confirmed before the base)
     min_displacement_atr: float = 1.5   # a leg-out without an explosive candle must move >= 1.5 ATR (open to close)
@@ -104,6 +105,7 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
     strong = (ratio >= p.leg_body_ratio) & (rng > 0)
     green, red = c > o, c < o
     zones: list[Zone] = []
+    rallies: list[Zone] = []                     # every leg-out found (valid or not), to skip pauses inside them
     n = len(df)
     for k in range(p.atr_period, n):             # k = first leg-out candle
         if not strong[k]:
@@ -128,11 +130,17 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
             jj = b0                             # no-base case: the red candle itself is the drop into the zone
         same = green if bull else red
         level = _prev_swing(h, l, b0, b1, bull, p)  # previous swing high (demand) / low (supply)
-        # extend the leg over consecutive strong candles of the same colour until structure breaks
-        end, bos = None, False
+        # extend the leg over strong candles of the same colour until structure breaks. Small pause candles
+        # (body < 60%) may sit inside the rally if they close beyond the base: the zone stays at the rally start
+        end, bos, pauses = None, False, 0
+        base_edge = h[b0:b1].max() if bull else l[b0:b1].min()
         for e in range(k, min(n, k + p.max_leg)):
             if not (strong[e] and same[e]):
-                break
+                held = (c[e] > base_edge) if bull else (c[e] < base_edge)
+                if e == k or strong[e] or not held or pauses >= p.max_pause:
+                    break                       # opposite strong candle, or the rally gave back the base
+                pauses += 1
+                continue                        # a pause candle cannot be the break itself
             if (c[e] > level) if bull else (c[e] < level):
                 end, bos = e, True
                 break
@@ -163,6 +171,10 @@ def detect_zones(df: pd.DataFrame, p: ZoneParams | None = None) -> list[Zone]:
         move = (h[k:end + 1].max() - l[k:end + 1].min())
         z = Zone(kind, pattern, float(prox), float(dist), df.index[end], end, nb, float(move / a[k]), lv,
                  leg_count=legn, bos_level=float(level), tier=tier, displacement=round(float(disp), 2))
+        z.extra = {"base_start": b0, "leg_start": k}
+        if any(r.kind == kind and r.extra["base_start"] < b0 <= r.formed_idx for r in rallies):
+            continue                            # a pause inside an earlier rally: the zone is where that rally started
+        rallies.append(z)
         _walk_forward(z, h, l, c)
         if not z.broken and z.tests <= p.max_tests:   # filter before dedupe so a worn-out
             zones.append(z)                             # zone can't hide a valid older one
@@ -196,14 +208,14 @@ def prior_tests(z: Zone, n: int, recent: int = 3) -> int:
 def _walk_forward(z: Zone, h, l, c) -> None:
     inside = False
     for i in range(z.formed_idx + 1, len(c)):
-        if z.kind == "demand":
+        if z.kind == "demand":                   # a wick through the far edge uses up the zone
             touched = l[i] <= z.proximal
-            if c[i] < z.distal:
+            if l[i] < z.distal:
                 z.broken = True
                 return
         else:
             touched = h[i] >= z.proximal
-            if c[i] > z.distal:
+            if h[i] > z.distal:
                 z.broken = True
                 return
         if touched and not inside:

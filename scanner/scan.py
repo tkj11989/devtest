@@ -254,7 +254,15 @@ def analyse(data, symbol: str, category: str, params: ZoneParams | None = None, 
     st_ = {**SETTINGS, **cfg.get("settings", {}), **(settings or {})}   # tab overrides, then caller
     tfs = (tf,) if tf is not None else tuple(cfg.get("child_tfs") or (cfg["tf"],))
     shared: dict = {}
-    runs = [(t, *_analyse_tf(data, symbol, category, cfg, st_, t, params, shared)) for t in tfs]
+    runs, errs = [], []
+    for t in tfs:
+        try:
+            runs.append((t, *_analyse_tf(data, symbol, category, cfg, st_, t, params, shared)))
+        except LookupError as e:
+            errs.append(e)                      # one missing timeframe must not hide the others
+            log.warning("%s %s %s: %s", category, symbol, t, e)
+    if errs and len(errs) == len(tfs):
+        raise errs[-1]                          # every timeframe failed: report the stock as failed
     runs = [r for r in runs if r[2] is not None]
     if not runs:
         return [], None
