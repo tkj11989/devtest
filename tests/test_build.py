@@ -13,7 +13,7 @@ def test_build_site(tmp_path):
     build_site(sc, out, demo=True)
     assert (out / "index.html").exists() and (out / ".nojekyll").exists()
     meta = json.loads((out / "data" / "meta.json").read_text())
-    assert meta["demo"] is True and set(meta["categories"]) == {"intraday", "btst", "weekly", "monthly"}
+    assert meta["demo"] is True and set(meta["categories"]) == {"intraday", "btst", "weekly", "monthly", "weekly_all", "daily_all"}
     assert meta["stocks"]["published"] >= 4 and (out / "data" / "stocks" / "index.json").exists()
     assert "mystocks.js" in (out / "index.html").read_text() and "mystocks.js" in (out / "sw.js").read_text()
     for cat in meta["categories"]:

@@ -524,3 +524,21 @@ def test_forming_candle_wick_breaks_zone():
     assert drop_breached([sup, dem], forming) == [dem]           # DRREDDY Dec 2026 wick 1452.3 > 1414.9
     assert drop_breached([sup], forming.assign(high=1410.0)) == [sup]
     assert drop_breached([dem], pd.DataFrame({"low": [286.0], "high": [300.0]})) == []
+
+
+def test_all_stocks_weekly_and_daily_lists():
+    from scanner.scan import CATEGORIES, Scanner
+    for cat, tf in (("weekly_all", "W"), ("daily_all", "D")):
+        cfg = CATEGORIES[cat]
+        assert cfg["tf"] == tf and cfg["all_stocks"] and cfg["settings"] == CATEGORIES["monthly"]["settings"]
+    data = DemoData(days=400)
+    w = data.candles("NSE:INFY", "W")
+    assert all(t.dayofweek == 4 for t in w.index)                       # weekly candles labelled Friday
+    assert completed(w, "W", data.now()).index[-1] == w.index[-1]      # demo ends Fri 11 Dec 15:30: week closed
+    assert completed(w, "W", data.now().replace(hour=11)).index[-1] < w.index[-1]
+    syms = ["NSE:INFY", "NSE:TCS", "NSE:SBIN", "NSE:HAL", "NSE:RELIANCE", "NSE:ITC"]
+    for cat in ("weekly_all", "daily_all"):
+        res = Scanner(data, syms).scan(cat)
+        assert res["all_stocks"] and not res["errors"]
+        for h in res["hits"]:
+            assert (h["kind"] == "demand" and h["zone_bottom"] <= h["price"]) or (h["kind"] == "supply" and h["zone_top"] >= h["price"])

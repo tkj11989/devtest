@@ -1,6 +1,6 @@
 const $ = (s) => document.querySelector(s);
-const TABS = ["mine", "intraday", "btst", "weekly", "monthly"];
-const ALL_STOCKS = new Set(["monthly"]);   // tabs that list every scanned stock, not only My 20
+const TABS = ["mine", "intraday", "btst", "weekly", "monthly", "weekly_all", "daily_all"];
+const ALL_STOCKS = new Set(["monthly", "weekly_all", "daily_all"]);   // "All stocks" tab: every scanned stock, not only My 20
 const state = { cat: TABS.includes(localStorage.cat) ? localStorage.cat : "mine", side: "all", status: null, flags: new Set(), q: "", data: {}, meta: null };
 const SECTIONS = [          // zone trades grouped by what to do now
   ["now", "Confirmed · candle closed back out of the zone", "green"],
@@ -33,7 +33,7 @@ function marketOpen() {
 async function load() {
   $("#refresh").classList.add("spin");
   try {
-    const cats = ["intraday", "btst", "weekly", "monthly"];
+    const cats = ["intraday", "btst", "weekly", ...ALL_STOCKS];
     const [meta, ...res] = await Promise.all([getJSON("data/meta.json"), ...cats.map((c) => getJSON(`data/${c}.json`).catch(() => null))]);
     state.meta = meta;
     try {
@@ -61,16 +61,20 @@ function render() {
   const watch = new Set(window.Watch.list());
   const mineHits = (c) => (state.data[c]?.hits || []).filter((h) => ALL_STOCKS.has(c) || watch.has(h.symbol));
   const allTab = ALL_STOCKS.has(state.cat);
-  for (const c of ["intraday", "btst", "weekly", "monthly"]) {
+  for (const c of ["intraday", "btst", "weekly"]) {
     const n = mineHits(c).filter((h) => GROUP(h) === "now").length;     // trades at a zone right now
     $(`#n-${c}`).textContent = n ? n : "";
   }
+  const nAll = [...ALL_STOCKS].reduce((t, c) => t + mineHits(c).filter((h) => GROUP(h) === "now").length, 0);
+  $("#n-monthly").textContent = nAll ? nAll : "";
+  $("#all-switch").classList.toggle("hidden", !allTab);
+  document.querySelectorAll("[data-aview]").forEach((b) => b.classList.toggle("active", b.dataset.aview === state.cat));
   const btstValidated = (localStorage.btstView || "zones") === "validated";
   if (btstValidated) { const nb = window.Btst.count(); $("#n-btst").textContent = nb ? nb : ""; }
   $("#btst-switch").classList.toggle("hidden", state.cat !== "btst");
   document.querySelectorAll("[data-bview]").forEach((b) => b.classList.toggle("active", b.dataset.bview === (localStorage.btstView || "zones")));
   $("#n-mine").textContent = `${watch.size}/${window.Watch.MAX}`;
-  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.cat === state.cat));
+  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.cat === state.cat || (!!b.dataset.all && allTab)));
   const tabs = $(".tabs"), act = $(".tabs button.active");    // keep the active tab visible when the row scrolls
   if (act && (act.offsetLeft + act.offsetWidth > tabs.scrollLeft + tabs.clientWidth || act.offsetLeft < tabs.scrollLeft)) tabs.scrollLeft = act.offsetLeft - 14;
   $(".controls").classList.toggle("hidden", state.cat === "mine" || (state.cat === "btst" && btstValidated) || (!watch.size && !allTab));
@@ -107,7 +111,7 @@ function render() {
   }
   const errs = (d.errors || []).filter((e) => allTab || watch.has(e.split(":").slice(0, 2).join(":")));
   if (errs.length) html += `<div class="empty">${errs.length} ${allTab ? "" : "of your "}stocks failed to load: ${esc(errs.slice(0, 3).join("; "))}</div>`;
-  const none = allTab ? `None of the ${d.scanned} stocks is at or near a fresh / once‑tested monthly zone right now.`
+  const none = allTab ? `None of the ${d.scanned} stocks is at or near a fresh / once‑tested ${{ monthly: "monthly", weekly_all: "weekly", daily_all: "daily" }[state.cat]} zone right now.`
     : `No trade: none of your ${watch.size} stocks is at or near a fresh / once‑tested zone (base ≤ 2 candles) right now.`;
   $("#list").innerHTML = (html || `<div class="empty">${none}</div>`) + momentum;
   document.querySelectorAll(".card[data-sym]").forEach((el) => el.addEventListener("click", () => openDetail(el.dataset.sym)));
@@ -137,7 +141,7 @@ function card(h) {
 async function openDetail(sym) {
   const h = state.data[state.cat].hits.find((x) => x.symbol === sym);
   const sheet = $("#sheet");
-  const tfLabel = { 15: "15 min", 30: "30 min", 60: "1 hour", D: "Daily", M: "Monthly" };
+  const tfLabel = { 15: "15 min", 30: "30 min", 60: "1 hour", D: "Daily", W: "Weekly", M: "Monthly" };
   $("#sheet-content").innerHTML = `
     <div class="row"><h2>${esc(h.ticker)}</h2><span class="px">₹${fmt(h.price)}</span></div>
     <span class="tag" style="--c:var(--${h.kind === "demand" ? "green" : "red"});--cbg:var(--${h.kind === "demand" ? "green" : "red"}-bg)">${STATUS_LABEL[h.status]} ${h.kind.toUpperCase()} ZONE · ${h.pattern}</span>
@@ -217,7 +221,7 @@ function drawChart(cv, data, hit, tfLabel) {
   if (data.vwap && data.vwap.some((v) => v != null)) {
     g.strokeStyle = col("--amber"); g.lineWidth = 1.5; g.beginPath(); let started = false;
     data.vwap.forEach((v, i) => {
-      const newDay = i > 0 && !["D", "M"].includes(data.tf) && C[i][0].slice(0, 10) !== C[i - 1][0].slice(0, 10);
+      const newDay = i > 0 && !["D", "W", "M"].includes(data.tf) && C[i][0].slice(0, 10) !== C[i - 1][0].slice(0, 10);
       if (v == null || v < lo || v > hi || newDay) started = false;
       if (v == null || v < lo || v > hi) return;
       started ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)); started = true;
@@ -237,13 +241,13 @@ function drawChart(cv, data, hit, tfLabel) {
   g.fillStyle = "#fff"; g.fillText(fmt(data.price, data.price > 1000 ? 0 : 1), W - padR + 4, y(data.price) + 4);
   g.fillStyle = col("--muted"); g.fillText(`${tfLabel} · ${C.length} candles`, 8, H - 4);
   if (data.vwap && data.vwap.some((v) => v != null)) {
-    g.fillStyle = col("--amber"); g.fillText(["D", "M"].includes(data.tf) ? "— 20-day VWAP" : "— VWAP", 8, 22);
+    g.fillStyle = col("--amber"); g.fillText(["D", "W", "M"].includes(data.tf) ? "— 20-day VWAP" : "— VWAP", 8, 22);
   }
 }
 
 // --- events ---
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
-  state.cat = localStorage.cat = b.dataset.cat; render(); window.scrollTo(0, 0);
+  state.cat = localStorage.cat = b.dataset.all ? (localStorage.allView || "monthly") : b.dataset.cat; render(); window.scrollTo(0, 0);
 }));
 document.querySelectorAll("[data-side]").forEach((b) => b.addEventListener("click", () => {
   state.side = b.dataset.side;
@@ -257,6 +261,9 @@ document.querySelectorAll("[data-flag]").forEach((b) => b.addEventListener("clic
 document.querySelectorAll("[data-status]").forEach((b) => b.addEventListener("click", () => {
   state.status = state.status === b.dataset.status ? null : b.dataset.status;
   document.querySelectorAll("[data-status]").forEach((x) => x.classList.toggle("active", x.dataset.status === state.status)); render();
+}));
+document.querySelectorAll("[data-aview]").forEach((b) => b.addEventListener("click", () => {
+  state.cat = localStorage.cat = localStorage.allView = b.dataset.aview; render(); window.scrollTo(0, 0);
 }));
 document.querySelectorAll("[data-bview]").forEach((b) => b.addEventListener("click", () => {
   localStorage.btstView = b.dataset.bview; render(); window.scrollTo(0, 0);
