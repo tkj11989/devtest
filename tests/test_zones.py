@@ -514,3 +514,13 @@ def test_missing_child_timeframe_does_not_hide_the_others():
             return super().candles(symbol, tf)
     hits, ctx = analyse(Partial(days=300), "NSE:INFY", "intraday")
     assert ctx is not None and ctx["tf"] in (60, 15)
+
+
+def test_forming_candle_wick_breaks_zone():
+    from scanner.scan import drop_breached
+    sup = Zone("supply", "RBD", proximal=1303.5, distal=1414.9, formed_at=None, formed_idx=0, base_count=2, leg_strength=2.0)
+    dem = Zone("demand", "DBR", proximal=315.35, distal=287.0, formed_at=None, formed_idx=0, base_count=1, leg_strength=2.0)
+    forming = pd.DataFrame({"open": [1381.0], "high": [1452.3], "low": [1348.2], "close": [1381.3]})
+    assert drop_breached([sup, dem], forming) == [dem]           # DRREDDY Dec 2026 wick 1452.3 > 1414.9
+    assert drop_breached([sup], forming.assign(high=1410.0)) == [sup]
+    assert drop_breached([dem], pd.DataFrame({"low": [286.0], "high": [300.0]})) == []
